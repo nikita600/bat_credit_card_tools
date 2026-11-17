@@ -21,7 +21,7 @@ dependency in our code).
   separately; this also makes live palette editing cheap.
 
 ## Software renderer as a second backend
-`PSXRenderer` (the author's earlier prototype, `D:\Repositories\PSXRenderer`: Avalonia 11.2, a CPU rasteriser drawing into a
+`PSXRenderer` (the author's earlier prototype, a separate local project: Avalonia 11.2, a CPU rasteriser drawing into a
 bitmap, `Model3D` / `Texture2D` / `Ps1RenderControl`) stays useful as:
 - a reference for the exact PS1 look (rounding, affine mapping) to compare the GPU output against;
 - a fallback where no OpenGL context is available (remote desktop, CI, thumbnails);

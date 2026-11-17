@@ -4,7 +4,7 @@ Read this first when resuming work. Details live in `docs/`.
 
 ## What this is
 `bat_credit_card_tools`: cross-platform viewer (later editor) for the files of the PS1 game Batman & Robin (1998). C# / .NET,
-Avalonia UI, OpenGL plus a software renderer. The sibling repository `D:\Repositories\bat_credit_card_decomp` is the research
+Avalonia UI, OpenGL plus a software renderer. The sibling repository `bat_credit_card_decomp` (cloned next to this repository) is the research
 and decompilation project; its `docs/file_formats/` is the source of truth for the formats. Repository names use
 `snake_case`; C# namespaces use `BatTools.*`.
 
