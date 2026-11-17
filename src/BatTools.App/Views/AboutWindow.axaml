@@ -1,0 +1,27 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="BatTools.App.Views.AboutWindow"
+        Title="About Bat Tools" Width="520" SizeToContent="Height"
+        CanResize="False" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <StackPanel Margin="24" Spacing="12">
+    <StackPanel Spacing="2">
+      <TextBlock Text="Bat Tools" FontSize="22" FontWeight="SemiBold" />
+      <TextBlock x:Name="VersionText" Opacity="0.6" />
+    </StackPanel>
+
+    <TextBlock TextWrapping="Wrap"
+               Text="Unofficial viewer (and later editor) for the files of a 1998 PlayStation game: archives, textures, models, maps, sounds, text and saves. Opens your own disc image; formats are documented in the bat_credit_card_decomp research project." />
+
+    <Border Padding="12" CornerRadius="4" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
+      <StackPanel Spacing="6">
+        <TextBlock Text="Disclaimer" FontWeight="SemiBold" />
+        <TextBlock TextWrapping="Wrap" Opacity="0.85"
+                   Text="A fan reverse-engineering project for research, education and game preservation. Not affiliated with, endorsed by, or connected to the original developers, publishers, or any rights holders. All trademarks and copyrights belong to their respective owners." />
+        <TextBlock TextWrapping="Wrap" Opacity="0.85"
+                   Text="No game assets are included. You need your own legally obtained copy of the game. The tool only reads your files; nothing is uploaded anywhere." />
+      </StackPanel>
+    </Border>
+
+    <Button Content="Close" HorizontalAlignment="Right" IsDefault="True" IsCancel="True" Click="OnCloseClick" />
+  </StackPanel>
+</Window>

@@ -13,7 +13,16 @@ public partial class App : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.MainWindow = new MainWindow { DataContext = new MainWindowViewModel() };
+        {
+            var window = new MainWindow();
+            var viewModel = new MainWindowViewModel(window);
+            window.DataContext = viewModel;
+            desktop.MainWindow = window;
+
+            // Optional: a disc image path on the command line is opened at start.
+            if (desktop.Args is [var imagePath, ..])
+                _ = viewModel.OpenImageAsync(imagePath);
+        }
         base.OnFrameworkInitializationCompleted();
     }
 }

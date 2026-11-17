@@ -10,11 +10,15 @@ earlier steps.
 - [ ] `CLAUDE.md` kept up to date as the working context.
 
 ## M1: read the disc, browse archives (`BatTools.Formats`, `BatTools.Cli`)
-- [ ] `IGameFiles`: extracted directory; BIN/CUE reader (Mode 2 sectors, ISO9660).
-- [ ] MCD directory, IFF chunk walker, LZNP unpacker.
+- [x] `IGameFiles`: BIN/CUE reader (Mode 2 Form 1 sectors, ISO9660). Form 2 (XA / STR) sectors are read as 2048 bytes for now.
+- [ ] `IGameFiles`: extracted directory; raw sector access for XA / STR.
+- [x] MCD directory, IFF chunk walker.
+- [ ] LZNP unpacker.
 - [ ] CLI: `list`, `extract` (to a user-chosen folder), `scan` (the checks of `tools/scan_formats.py` in the research repo).
 - [ ] Opt-in disc tests; synthetic fixtures for the unit tests.
-- [ ] App: window with the file tree and a hex / structure view.
+- [x] App: menu (File: Open BIN/CUE, Close, Exit; About), file tree (disc folders -> MCD sub files -> FORM chunks), hex view as
+  the fallback viewer.
+- [ ] App: structure view.
 
 ## M2: pictures and text
 - [ ] Texture pages: `B`/`T`/`C`, 4 and 8 bit with palettes, VRAM-style page view, PNG export.
