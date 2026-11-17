@@ -33,7 +33,9 @@ Only after that does editing of the format start.
 Container stack (outer to inner), matching the format docs:
 ```
 disc image / extracted folder  ->  MCD archive (hash directory)  ->  sub file: FORM (IFF) | LZNP | text | raw
-FORM chunks: MODL (M/O/S/W/N), _GFX (B/T/C), MAP0, SFX0 (X<nnn>), LEVL (LD<nn>), GFXC, ZOOM, ...
+FORM chunks: MODL (M/O/S/W/N), _GFX (B/T/C), 0000 (MAP0 | MTP/MCL/MBX), SFX0 (X<nnn>), LEVL (LD<nn>), GFXC, ZOOM
+raw sub files: CMAP (world grid, sometimes LZNP), TINT, NMES (enemy types), text <LANG><n>
+raw disc files: MISC/DEMOn.BIN, SECT0/LEVDATA.BND (a FORM), STR / XA streams
 ```
 A virtual file system interface (`IGameFiles`) hides where bytes come from: an extracted directory, a BIN/CUE image
 (Mode 2 sectors, ISO9660 read by our own small reader), or an in-memory fixture used by tests. Edits are layered on top
@@ -55,7 +57,8 @@ IRenderBackend { Upload(Mesh), Upload(Texture, Palette), Draw(Scene, Camera, Ren
 - A *workspace* is the opened disc / folder with a tree of files. Each opened file becomes a *document* with its own view model
   and a viewer or editor chosen by file type.
 - Viewers planned: archive browser (hex + structure tree), texture page / palette, model viewer (skeleton, animation player),
-  map viewer, Batcomputer pictures, sound bank player, text table, level descriptor form, demo player, save slot inspector.
+  map viewer (with cell, record and camera overlays), map script disassembly, enemy type table, Batcomputer pictures, sound
+  bank player, text table, level descriptor form, demo player, save slot inspector.
 - Every structure view has a "raw bytes" tab, so unknown fields can be inspected while the format docs are incomplete.
 - Findings flow back: when a viewer shows something unexplained, the structure tab makes it easy to note the offset for
   `bat_credit_card_decomp/docs/file_formats/`.

@@ -30,12 +30,16 @@ earlier steps.
 
 ## M4: 3D viewer
 - [ ] Render backend interface, OpenGL backend with PS1 shader switches, port of the software rasteriser as reference.
-- [ ] Model geometry viewer (after the primitive layout is written down in the research repo), then textures and palettes.
+- [ ] Model geometry viewer (vertices and bounds are documented; faces need the 12-byte primitive layout, still open in the
+  research repo), then textures and palettes.
 - [ ] Skeleton, animation tracks, skin weights; animation player; glTF export.
 
 ## M5: maps and levels
-- [ ] World grid view, map pieces, tile pages; level descriptor panel (fog, start position, music, layer flags).
-- [ ] Markers for enemies, 3D objects, lights, lifts; camera fly-through.
+- [ ] World grid view (`CMAP` with minimap symbols and `TINT` colours), map pieces, tile pages; level descriptor panel (fog,
+  start position, music, background layer flags, texture records).
+- [ ] Cell overlay: camera mode, zone, collision kind, floor / ceiling heights, script trigger zone.
+- [ ] Markers for enemies, pickups, 3D objects, lights, lifts, path nodes and fixed camera views; camera fly-through.
+- [ ] Map script disassembler (130 opcodes), enemy type (`NMES`) table view, texture animation and light records.
 
 ## M6: smaller viewers
 - [ ] Demo player (pad bit display), save slot inspector, memory card checksum validator.
@@ -47,7 +51,7 @@ Order by risk, easiest first. Every step needs the read -> write byte-identical 
 - [ ] Change set, undo / redo, "save as new directory".
 - [ ] Rebuilding MCD archives (needs the asset-table question from [formats.md](formats.md)) and BIN/CUE output with EDC/ECC.
 - [ ] LZNP packer.
-- [ ] Model and map edits, once the unknown fields are understood.
+- [ ] Map record and script edits (same size first), then model and map geometry once the primitive layout is known.
 
 ## Standing tasks
 - Feed discoveries back to `bat_credit_card_decomp/docs/file_formats/`.

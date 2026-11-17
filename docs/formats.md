@@ -9,23 +9,30 @@ Evidence tags used there: **[code]** read from the ported game code, **[disc]** 
 
 ## Readiness for implementation (state 2026-11-17)
 
+Synced with the research repository at commit `037139b` ("Decode the remaining map tables, scripts and save fields"). Its
+README now states that everything the game code reads is decoded; what is left are bytes without any reader in the EXE or
+the overlays, and names.
+
 | Format | Document there | Viewer possible | Editing possible | Gaps that matter |
 |--------|----------------|-----------------|------------------|------------------|
 | CD image, ISO9660 | (standard) | yes | needs EDC/ECC writer | none in the format; Mode 2 handling is ours to write |
-| MCD archive | `mcd_archive.md` | yes | yes (repack) | asset table in the EXE holds sizes/positions, see below |
+| MCD archive | `mcd_archive.md` | yes | yes (repack) | hash-table directory (`Mcd_NameToIdx`, 0x21 probes) must be rebuilt on write; asset table in the EXE, see below |
 | IFF `FORM` container | `iff_container.md` | yes | yes | none |
-| LZNP compression | `lznp.md` | yes | needs a packer | packer does not exist |
+| LZNP compression | `lznp.md` | yes | needs a packer | packer does not exist; `ZOOM`/`GFXC` chunks are headerless LZNP streams |
 | Texture pages `_GFX` (`B`/`T`/`C`) | `textures.md` | yes | yes | none known |
-| Batcomputer pictures (`ZOOM`, `GFXC`) | `batcomputer_pictures.md` | yes | yes | none known |
-| Models `M`/`O` | `models.md` | geometry yes; textured needs the primitive record layout | no | the 12-byte primitive records are only called "polygons" there; their fields (type, vertex indices, UV, CLUT) must be written down first (**not verified at the time of writing**, check `models.md` and the draw code `text_a1.c`) |
-| Skeleton `S`, animation `N`, skin `W` | `models.md` | yes | partly | bone command semantics 0-10 are only summarised; tracks beyond the skeleton's commands are unexplained |
-| Maps `MAP0`, world grid `CMAP`/`TINT` | `maps_and_levels.md`, `map_records.md`, `world_grid.md` | yes | partly | several tables at H+0x20..0x44, bytes 6/7 of the cell, some enemy / 3D object fields are unknown |
-| Level descriptor `LEVDATA.BND` | `level_data.md` | yes | yes | u16 at +0x3C |
+| Batcomputer pictures (`ZOOM`, `GFXC`) | `batcomputer_pictures.md` | yes | yes | `GFXC` chunk n <-> `ZOOM` form n pairing is **[guess]** (counts match) |
+| Models `M`/`O` | `models.md` | geometry (vertices, bounds) yes; textured needs the primitive record layout | no | the 12-byte primitive records are still only called "polygons" (`models.md`); `maps_and_levels.md` says the map uses the same record with vertex indices at +0 and +4, the render flag `0x1000` and a uv reference (`page << 13 \| index`) are mentioned in `map_records.md`. Type, UV, CLUT fields **not written down yet** (draw code `text_a1.c`) |
+| Skeleton `S`, animation `N`, skin `W` | `models.md` | yes | partly | resolved: track count equals what the skeleton commands consume (commands 7-10 take three tracks, all chains checked), key/event bytes, motion halfwords, skin records fully checked. Left: speed field is a **[guess]** (frames per second) |
+| Maps `MAP0` | `maps_and_levels.md`, `map_records.md`, `map_scripts.md` | yes | yes for record fields; geometry needs the primitive layout | all header tables H+0x04..0x44 are decoded (camera views, enemies, pickups, 3D objects, lifts, interaction classes, scripts, lights, texture animations, colour index records); table sizes checked on all 683 maps. Left: cell byte 6 (no reader), meaning of most cell kind values, enemy bytes 0x0E/0x0F, pickup byte 8 |
+| Map scripts | `map_scripts.md` | yes (disassembly, 130 opcodes 0x00-0x81) | yes (same length) | none for the layout |
+| Enemy types `NMES` | `map_records.md` | yes | yes | raw file in `INGAME.MCD`, 48 x 210 bytes; tint bytes are a **[guess]** |
+| World grid `CMAP`, `TINT` | `world_grid.md` | yes | yes | names of the 16 colours only; last cell is the `FOOT` marker |
+| Level descriptor `LEVDATA.BND` | `level_data.md` | yes | yes | none (u16 at +0x3C is the tile page context count, not read by the code) |
 | Sound banks `SFX0` | `text_and_sound.md` | yes (needs an SPU ADPCM decoder, standard) | yes | none for the entries |
 | Music / XA / STR | standard PS1 formats | via standard decoders | no | music scripts are code-driven, not documented as a file format |
 | Localised text | `text_and_sound.md` | yes | yes | none |
-| DEMO | `misc_forms_and_raw.md` | yes | yes | none |
-| Memory card save, save slot | `memory_card.md`, `save_slot.md` | yes | yes (checksums known) | meaning of most `Var` indices and character bytes |
+| DEMO | `misc_forms_and_raw.md` | yes | yes | none (demo scene table lives in the EXE) |
+| Memory card save, save slot | `memory_card.md`, `save_slot.md` | yes | yes (checksums known) | names of abilities and gadgets; `Var` indices used only by map scripts have no fixed meaning |
 
 ## Rules for implementers
 1. Read by the document; keep every field, also the unknown ones, so that a write gives the same bytes.
@@ -37,7 +44,9 @@ Evidence tags used there: **[code]** read from the ported game code, **[disc]** 
    rather than guess.
 
 ## Open research that blocks tools
-- Primitive record layout of models (textured model view).
-- `MAP0` unknown tables (full map editing).
-- How the game locates a sub file on the disc when the archives are re-laid out (EXE asset table: `AssetEntry` has the file
-  name, size, buffer and 4 CD position bytes); needed before any disc rebuild.
+- Primitive record layout (12 bytes, shared by models and `MAP0`): needed for the textured model view and for map geometry.
+- How the game locates a sub file on the disc when the archives are re-laid out (EXE asset table at 0x80061CB0, indexed by the
+  file ids of `LEVDATA.BND`; `AssetEntry` has the file name, size, buffer and 4 CD position bytes); needed before any disc
+  rebuild.
+- Not blocking, shown as raw bytes: `MAP0` cell byte 6, cell kind meanings beyond the collision shapes, enemy bytes 0x0E/0x0F,
+  pickup byte 8 (all without a reader in the game code).
