@@ -9,30 +9,34 @@ Evidence tags used there: **[code]** read from the ported game code, **[disc]** 
 
 ## Readiness for implementation (state 2026-11-17)
 
-Synced with the research repository at commit `037139b` ("Decode the remaining map tables, scripts and save fields"). Its
-README now states that everything the game code reads is decoded; what is left are bytes without any reader in the EXE or
-the overlays, and names.
+Synced with the research repository after commit `037139b` plus the format work of 2026-11-17 (primitive records, asset table,
+clue records, `VCFG`, text characters, loading screens, coarse grid; not yet committed there at the time of writing). Every sub
+file and every disc file now has a documented layout; the research README lists what is left (bytes without a reader, values
+copied but not traced to a meaning, names).
 
 | Format | Document there | Viewer possible | Editing possible | Gaps that matter |
 |--------|----------------|-----------------|------------------|------------------|
 | CD image, ISO9660 | (standard) | yes | needs EDC/ECC writer | none in the format; Mode 2 handling is ours to write |
-| MCD archive | `mcd_archive.md` | yes | yes (repack) | hash-table directory (`Mcd_NameToIdx`, 0x21 probes) must be rebuilt on write; asset table in the EXE, see below |
+| Asset table (EXE) | `executables_and_saves.md` | yes | not needed | 131 entries at 0x80061CB0; size / CD position are 0 in the EXE and filled at run time by `CdSearchFile`, so a rebuilt disc needs no EXE patch |
+| MCD archive | `mcd_archive.md` | yes | yes (repack) | hash-table directory (`Mcd_NameToIdx`, 0x21 probes) must be rebuilt on write; complete list of sub-file names there |
 | IFF `FORM` container | `iff_container.md` | yes | yes | none |
-| LZNP compression | `lznp.md` | yes | needs a packer | packer does not exist; `ZOOM`/`GFXC` chunks are headerless LZNP streams |
-| Texture pages `_GFX` (`B`/`T`/`C`) | `textures.md` | yes | yes | none known |
-| Batcomputer pictures (`ZOOM`, `GFXC`) | `batcomputer_pictures.md` | yes | yes | `GFXC` chunk n <-> `ZOOM` form n pairing is **[guess]** (counts match) |
-| Models `M`/`O` | `models.md` | yes, textured | same size (vertices, uv refs, handlers) | primitive records are documented ("Primitive records" in `models.md`: 4 vertex indices, uv ref, colour index + last bit, handler number into the EXE command table at 0x800226E8). Model uv table = sprite records of the texture set is a **[guess]**. The handler table is EXE data: read it through `ExeInfo`, do not hard-code it |
-| Skeleton `S`, animation `N`, skin `W` | `models.md` | yes | partly | resolved: track count equals what the skeleton commands consume (commands 7-10 take three tracks, all chains checked), key/event bytes, motion halfwords, skin records fully checked. Left: speed field is a **[guess]** (frames per second) |
-| Maps `MAP0` | `maps_and_levels.md`, `map_records.md`, `map_scripts.md` | yes | yes for record fields and same-size geometry | primitives are lists of render commands (bit 7 ends a list, coarse grid points to list starts, last record is a never-drawn terminator). All header tables H+0x04..0x44 are decoded (camera views, enemies, pickups, 3D objects, lifts, interaction classes, scripts, lights, texture animations, colour index records); table sizes checked on all 683 maps. Left: cell byte 6 (no reader), meaning of most cell kind values, enemy bytes 0x0E/0x0F, pickup byte 8 |
+| LZNP compression | `lznp.md` | yes | needs a packer | packer does not exist; `ZOOM`/`GFXC` chunks are headerless LZNP streams. Content known: loading screens 640 x 240, language banners 640 x 100, `WARN` / `SOON` are TIM files |
+| Texture pages `_GFX` (`B`/`T`/`C`) | `textures.md` | **done** (viewer, disc test reads all 36 forms) | yes | none: page height (128/224/256 rows from the `T` size), the zero padding of `B` chunks and the ignored palette byte of 8 bpp sprites are now in `textures.md` |
+| Batcomputer pictures (`ZOOM`, `GFXC`) | `batcomputer_pictures.md` | yes | yes | none; photo n belongs to map n (confirmed by the clue records) |
+| Clue / event records `CLU1..3` | `clue_records.md` | yes | yes | 20-byte tagged records (events, groups, positions); position fields not traced |
+| Vehicle table `VCFG` | `misc_forms_and_raw.md` | yes | yes | 20 x 32 bytes; model and speeds known, other fields are plain copies into the vehicle object |
+| Models `M`/`O` | `models.md` | yes, textured | same size (vertices, uv refs, handlers) | primitive records are documented ("Primitive records" in `models.md`: 4 vertex indices, uv ref, colour index + last bit, handler number into the EXE command table at 0x800226E8). uv refs index the sprite records built from the `B` chunks of the model's texture set (M+0x04). The handler table is EXE data: read it through `ExeInfo`, do not hard-code it. Bounds = size + `(-max x, max y, -max z)`; the trailing array is `n` u16 attachment vertices. Left: entry flags from bits 12-14 of the vertex count |
+| Skeleton `S`, animation `N`, skin `W` | `models.md` | yes | partly | all bone commands 0-10 documented (translations, rotations, stretch along the bone axis at +0x48, root motion of bone 0); tracks, keys, events, skin records checked. Left: unit of the speed field (probably frames per second) |
+| Maps `MAP0` | `maps_and_levels.md`, `map_records.md`, `map_scripts.md` | yes | yes for record fields and same-size geometry | primitives are lists of render commands (bit 7 ends a list, coarse grid points to list starts, last record is a never-drawn terminator); coarse grid word = visibility walls + list start. All header tables H+0x04..0x44 are decoded (camera views, enemies, pickups, 3D objects, lifts, interaction classes, scripts, lights, texture animations, colour index records); table sizes checked on all 683 maps. Left: cell byte 6 (no reader), meaning of most cell kind values, enemy bytes 0x0E/0x0F, pickup byte 8 |
 | Map scripts | `map_scripts.md` | yes (disassembly, 130 opcodes 0x00-0x81) | yes (same length) | none for the layout |
 | Enemy types `NMES` | `map_records.md` | yes | yes | raw file in `INGAME.MCD`, 48 x 210 bytes; tint bytes are a **[guess]** |
 | World grid `CMAP`, `TINT` | `world_grid.md` | yes | yes | names of the 16 colours only; last cell is the `FOOT` marker |
 | Level descriptor `LEVDATA.BND` | `level_data.md` | yes | yes | none (u16 at +0x3C is the tile page context count, not read by the code) |
 | Sound banks `SFX0` | `text_and_sound.md` | yes (needs an SPU ADPCM decoder, standard) | yes | none for the entries |
-| Music / XA / STR | standard PS1 formats | via standard decoders | no | music scripts are code-driven, not documented as a file format |
-| Localised text | `text_and_sound.md` | yes | yes | none |
+| Music / XA / STR | `misc_forms_and_raw.md` (standard PS1 formats) | via standard decoders | no | XA files interleave 16 (`XA00/01`) or 8 (`XACDDA`, `XAEXT1/2`) channels; read raw 2336-byte sectors from the image |
+| Localised text | `text_and_sound.md` | yes | yes | bytes are glyph numbers of font set `f` (no encoding table); control codes `\n`, tab, `|0..3`, `|<button>` documented. Showing them as Unicode needs a hand-made glyph map |
 | DEMO | `misc_forms_and_raw.md` | yes | yes | none (demo scene table lives in the EXE) |
-| Memory card save, save slot | `memory_card.md`, `save_slot.md` | yes | yes (checksums known) | names of abilities and gadgets; `Var` indices used only by map scripts have no fixed meaning |
+| Memory card save, save slot | `memory_card.md`, `save_slot.md` | yes | yes (checksums known) | names of abilities and gadgets; `Var` indices used only by map scripts have no fixed meaning; option byte 0x12DF is the brightness |
 
 ## Rules for implementers
 1. Read by the document; keep every field, also the unknown ones, so that a write gives the same bytes.
@@ -43,9 +47,7 @@ the overlays, and names.
 4. Region: the documents were checked on the NTSC-U disc (`SLUS_003.93`). Other regions are not covered; detect and refuse
    rather than guess.
 
-## Open research that blocks tools
-- How the game locates a sub file on the disc when the archives are re-laid out (EXE asset table at 0x80061CB0, indexed by the
-  file ids of `LEVDATA.BND`; `AssetEntry` has the file name, size, buffer and 4 CD position bytes); needed before any disc
-  rebuild.
-- Not blocking, shown as raw bytes: `MAP0` cell byte 6, cell kind meanings beyond the collision shapes, enemy bytes 0x0E/0x0F,
-  pickup byte 8 (all without a reader in the game code); coarse grid word bits 0-3 and 17-31 (not described yet).
+## Open research
+Nothing blocks a viewer or a same-size editor any more. Before a disc rebuild, check the limits of the libcd `CdSearchFile` of
+this build (number and size of directories) against the planned layout. Everything else (bytes without a reader, values not
+traced to a meaning, names) is listed under "Open items" in the research README and is shown as raw bytes.

@@ -66,11 +66,12 @@ IRenderBackend { Upload(Mesh), Upload(Texture, Palette), Draw(Scene, Camera, Ren
 ## Editing model (later milestones)
 - The source is **read only**. Changes live in a *change set* (replaced sub files plus patched bytes).
 - "Save" writes a **new** output: a directory of modified files, or a rebuilt BIN/CUE where the changed MCD archives are
-  re-laid out. A rebuild must keep the CD file system consistent (file sizes, sector positions, the position bytes the game's
-  asset table in the EXE refers to, EDC/ECC for Mode 2 Form 1 sectors).
+  re-laid out. A rebuild must keep the CD file system consistent (ISO9660 directories and path table, EDC/ECC for Mode 2
+  Form 1 sectors, XA / STR interleaving). The EXE needs no patch: its asset table holds only names, the game looks every file
+  up with `CdSearchFile` at run time.
 - MCD directory entries are `{u16 sectors, u16 start, name}`: replacing a sub file with a bigger one means re-packing the archive
-  and may require updating whatever stores sizes (the asset table in the EXE holds sizes and CD positions; see the decomp
-  docs). This is the main risk of the editor and the reason a `validate` command (re-read and compare) exists.
+  (new directory, sector numbers relative to the archive). This is the main risk of the editor and the reason a `validate`
+  command (re-read and compare) exists.
 - Undo / redo works on the change set.
 - LZNP: the unpacker is known; a packer does not exist and must be written. Its output has to be accepted by the game's
   unpacker, not necessarily be byte-equal to the original.

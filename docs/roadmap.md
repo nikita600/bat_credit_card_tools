@@ -48,7 +48,8 @@ Order by risk, easiest first. Every step needs the read -> write byte-identical 
 - [ ] Text tables, level descriptor fields, save slots (sizes stay fixed; checksums recomputed).
 - [ ] Palette and texture edits (same size).
 - [ ] Change set, undo / redo, "save as new directory".
-- [ ] Rebuilding MCD archives (needs the asset-table question from [formats.md](formats.md)) and BIN/CUE output with EDC/ECC.
+- [ ] Rebuilding MCD archives and BIN/CUE output with EDC/ECC (no EXE patch: the game finds files by name, see
+  [formats.md](formats.md)).
 - [ ] LZNP packer.
 - [ ] Map record and script edits (same size first), then same-size model and map geometry edits (vertices, uv refs, handlers).
 
