@@ -30,8 +30,7 @@ earlier steps.
 
 ## M4: 3D viewer
 - [ ] Render backend interface, OpenGL backend with PS1 shader switches, port of the software rasteriser as reference.
-- [ ] Model geometry viewer (vertices and bounds are documented; faces need the 12-byte primitive layout, still open in the
-  research repo), then textures and palettes.
+- [ ] Model viewer: geometry from the primitive records (FT4 / FT3 / GT4 handlers), then textures and palettes.
 - [ ] Skeleton, animation tracks, skin weights; animation player; glTF export.
 
 ## M5: maps and levels
@@ -51,7 +50,7 @@ Order by risk, easiest first. Every step needs the read -> write byte-identical 
 - [ ] Change set, undo / redo, "save as new directory".
 - [ ] Rebuilding MCD archives (needs the asset-table question from [formats.md](formats.md)) and BIN/CUE output with EDC/ECC.
 - [ ] LZNP packer.
-- [ ] Map record and script edits (same size first), then model and map geometry once the primitive layout is known.
+- [ ] Map record and script edits (same size first), then same-size model and map geometry edits (vertices, uv refs, handlers).
 
 ## Standing tasks
 - Feed discoveries back to `bat_credit_card_decomp/docs/file_formats/`.
