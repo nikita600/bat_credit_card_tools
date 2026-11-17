@@ -1,0 +1,49 @@
+# Roadmap
+
+Milestones in order. Each one ends with something usable; editing comes last because it needs the round-trip guarantees of the
+earlier steps.
+
+## M0: repository and solution skeleton
+- [x] Repository, README, `.gitignore`, legal rules, stack and architecture notes.
+- [ ] `BatTools.sln` with the projects from [architecture.md](architecture.md), CI build (build + synthetic tests only).
+- [ ] `CLAUDE.md` kept up to date as the working context.
+
+## M1: read the disc, browse archives (`BatTools.Formats`, `BatTools.Cli`)
+- [ ] `IGameFiles`: extracted directory; BIN/CUE reader (Mode 2 sectors, ISO9660).
+- [ ] MCD directory, IFF chunk walker, LZNP unpacker.
+- [ ] CLI: `list`, `extract` (to a user-chosen folder), `scan` (the checks of `tools/scan_formats.py` in the research repo).
+- [ ] Opt-in disc tests; synthetic fixtures for the unit tests.
+- [ ] App: window with the file tree and a hex / structure view.
+
+## M2: pictures and text
+- [ ] Texture pages: `B`/`T`/`C`, 4 and 8 bit with palettes, VRAM-style page view, PNG export.
+- [ ] LZNP raw pictures (loading screens), `ZOOM` and `GFXC` Batcomputer pictures.
+- [ ] Localised text tables.
+
+## M3: sound
+- [ ] SPU ADPCM decoder, `SFX0` bank browser with playback and WAV export (envelope fields shown, not baked in).
+
+## M4: 3D viewer
+- [ ] Render backend interface, OpenGL backend with PS1 shader switches, port of the software rasteriser as reference.
+- [ ] Model geometry viewer (after the primitive layout is written down in the research repo), then textures and palettes.
+- [ ] Skeleton, animation tracks, skin weights; animation player; glTF export.
+
+## M5: maps and levels
+- [ ] World grid view, map pieces, tile pages; level descriptor panel (fog, start position, music, layer flags).
+- [ ] Markers for enemies, 3D objects, lights, lifts; camera fly-through.
+
+## M6: smaller viewers
+- [ ] Demo player (pad bit display), save slot inspector, memory card checksum validator.
+
+## M7: editing
+Order by risk, easiest first. Every step needs the read -> write byte-identical test for its format first.
+- [ ] Text tables, level descriptor fields, save slots (sizes stay fixed; checksums recomputed).
+- [ ] Palette and texture edits (same size).
+- [ ] Change set, undo / redo, "save as new directory".
+- [ ] Rebuilding MCD archives (needs the asset-table question from [formats.md](formats.md)) and BIN/CUE output with EDC/ECC.
+- [ ] LZNP packer.
+- [ ] Model and map edits, once the unknown fields are understood.
+
+## Standing tasks
+- Feed discoveries back to `bat_credit_card_decomp/docs/file_formats/`.
+- Keep packaging cross-platform (Windows, Linux, macOS); do not add Windows-only dependencies to `Formats`, `Rendering` or `App`.
