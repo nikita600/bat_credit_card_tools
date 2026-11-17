@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\BatTools.Formats\BatTools.Formats.csproj" />
+  </ItemGroup>
+</Project>

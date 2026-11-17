@@ -3,9 +3,10 @@
 Decisions of the author (2026-11-17) and the reasoning. Items marked **open** are not decided.
 
 ## Decided
-- **Language / runtime:** C# on .NET. Target `net8.0` (LTS, what the author's `PSXRenderer` prototype already uses); a newer LTS
-  can be adopted later without changes to the layout. **open:** whether to move to `net10.0` right away (SDK 10 is installed locally).
-- **UI:** [Avalonia](https://avaloniaui.net/) 11.x with the Fluent theme. One code base for Windows, Linux and macOS.
+- **Language / runtime:** C# on .NET. Target `net10.0` (current LTS; `net8.0` support ends in November 2026). Decided 2026-11-17.
+  The author's `PSXRenderer` prototype is on `net8.0` and Avalonia 11.2; code taken from it is ported.
+- **UI:** [Avalonia](https://avaloniaui.net/) 12.x (12.1.6 at the start) with the Fluent theme. Decided 2026-11-17; the OpenGL control
+  with the chosen GL bindings must be checked on 12 before M4. One code base for Windows, Linux and macOS.
 - **Application, not a pile of scripts:** a single desktop app that is a viewer first and becomes an editor later. The format
   code is therefore a separate library that both the app and the command line tools use (see [architecture.md](architecture.md)).
 

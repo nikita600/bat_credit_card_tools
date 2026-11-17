@@ -5,7 +5,8 @@ earlier steps.
 
 ## M0: repository and solution skeleton
 - [x] Repository, README, `.gitignore`, legal rules, stack and architecture notes.
-- [ ] `BatTools.sln` with the projects from [architecture.md](architecture.md), CI build (build + synthetic tests only).
+- [x] `BatTools.sln` with the projects from [architecture.md](architecture.md) (`net10.0`, Avalonia 12, xunit).
+- [ ] CI build (build + synthetic tests only).
 - [ ] `CLAUDE.md` kept up to date as the working context.
 
 ## M1: read the disc, browse archives (`BatTools.Formats`, `BatTools.Cli`)

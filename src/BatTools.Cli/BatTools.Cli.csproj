@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\BatTools.Formats\BatTools.Formats.csproj" />
+    <ProjectReference Include="..\BatTools.Audio\BatTools.Audio.csproj" />
+  </ItemGroup>
+</Project>
