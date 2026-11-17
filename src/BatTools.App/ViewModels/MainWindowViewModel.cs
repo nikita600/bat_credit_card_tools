@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using BatTools.App.Services;
 using BatTools.Formats.Disc;
+using BatTools.Formats.Textures;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -19,7 +20,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public MainWindowViewModel(IWindowServices window) => _window = window;
 
+    /// <summary>Files tab: the disc as it is laid out.</summary>
     public ObservableCollection<TreeNodeViewModel> Roots { get; } = [];
+
+    /// <summary>Assets tab: one root per asset type (<see cref="AssetKinds"/>).</summary>
+    public ObservableCollection<TreeNodeViewModel> AssetRoots { get; } = [];
 
     [ObservableProperty]
     private string _title = AppTitle;
@@ -33,6 +38,13 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private TreeNodeViewModel? _selectedNode;
+
+    [ObservableProperty]
+    private TreeNodeViewModel? _selectedAssetNode;
+
+    /// <summary>0 = Files, 1 = Assets. Each tab keeps its own selection; the content pane follows the visible tab.</summary>
+    [ObservableProperty]
+    private int _selectedTab;
 
     [ObservableProperty]
     private ViewerViewModel _viewer = NothingOpen;
@@ -52,12 +64,12 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         Status = $"Opening {path}…";
         try
         {
-            var (image, roots) = await Task.Run(() =>
+            var (image, roots, assetRoots) = await Task.Run(() =>
             {
                 var opened = DiscImageFiles.Open(path);
                 try
                 {
-                    return (opened, WorkspaceTreeBuilder.Build(opened));
+                    return (opened, WorkspaceTreeBuilder.Build(opened), AssetCatalogBuilder.Build(opened, AssetKinds.All));
                 }
                 catch
                 {
@@ -68,6 +80,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             _image = image;
             foreach (var node in roots)
                 Roots.Add(node);
+            foreach (var node in assetRoots)
+                AssetRoots.Add(node);
             IsImageOpen = true;
             Title = $"{AppTitle} — {Path.GetFileName(path)}";
             Status = $"{path} · volume {image.VolumeId} · {image.EnumeratePaths().Count()} files";
@@ -85,7 +99,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         _selectionVersion++;
         SelectedNode = null;
+        SelectedAssetNode = null;
         Roots.Clear();
+        AssetRoots.Clear();
         _image?.Dispose();
         _image = null;
         IsImageOpen = false;
@@ -100,16 +116,41 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void Exit() => _window.Exit();
 
-    partial void OnSelectedNodeChanged(TreeNodeViewModel? value) => _ = ShowNodeAsync(value);
+    partial void OnSelectedNodeChanged(TreeNodeViewModel? value)
+    {
+        if (SelectedTab == 0)
+            _ = ShowNodeAsync(value);
+    }
+
+    partial void OnSelectedAssetNodeChanged(TreeNodeViewModel? value)
+    {
+        if (SelectedTab == 1)
+            _ = ShowNodeAsync(value);
+    }
+
+    partial void OnSelectedTabChanged(int value)
+    {
+        if (IsImageOpen)
+            _ = ShowNodeAsync(value == 0 ? SelectedNode : SelectedAssetNode);
+    }
 
     private async Task ShowNodeAsync(TreeNodeViewModel? node)
     {
         var version = ++_selectionVersion;
         if (node is null)
+        {
+            if (IsImageOpen)
+                Viewer = new MessageViewerViewModel("Nothing selected", "Select a file or an asset in the tree.");
             return;
+        }
         if (node.Kind == NodeKind.Error)
         {
             Viewer = new MessageViewerViewModel(node.Path, node.Note ?? node.Name);
+            return;
+        }
+        if (node.Kind == NodeKind.AssetGroup)
+        {
+            Viewer = new MessageViewerViewModel(node.Name, $"{node.Note}.\n{node.Children.Count} found on this disc.");
             return;
         }
         if (!node.HasContent)
@@ -132,9 +173,22 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Picks the viewer for a node. Only the hex fallback exists so far; format viewers plug in here.</summary>
-    private static ViewerViewModel CreateViewer(TreeNodeViewModel node, ReadOnlyMemory<byte> bytes) =>
-        new HexViewerViewModel(node, bytes);
+    /// <summary>Picks the viewer for a node by its content; the hex dump is the fallback.</summary>
+    private static ViewerViewModel CreateViewer(TreeNodeViewModel node, ReadOnlyMemory<byte> bytes)
+    {
+        if (node.Kind is NodeKind.File or NodeKind.McdSubFile or NodeKind.IffForm && TexturePageSet.IsTextureForm(bytes.Span))
+        {
+            try
+            {
+                return new TexturePageViewerViewModel(node, TexturePageSet.Read(bytes.Span));
+            }
+            catch (InvalidDataException exception)
+            {
+                return new MessageViewerViewModel(node.Path, $"Cannot read the texture form: {exception.Message}");
+            }
+        }
+        return new HexViewerViewModel(node, bytes);
+    }
 
     public void Dispose() => _image?.Dispose();
 }

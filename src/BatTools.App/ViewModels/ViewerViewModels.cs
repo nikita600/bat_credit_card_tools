@@ -5,7 +5,7 @@ using System.Text;
 namespace BatTools.App.ViewModels;
 
 /// <summary>Base for everything shown in the content pane. Each type gets a view through a data template.</summary>
-public abstract class ViewerViewModel;
+public abstract class ViewerViewModel : CommunityToolkit.Mvvm.ComponentModel.ObservableObject;
 
 /// <summary>A message instead of content: nothing open, a folder, an error.</summary>
 public sealed class MessageViewerViewModel(string title, string message) : ViewerViewModel

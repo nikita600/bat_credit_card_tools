@@ -9,6 +9,9 @@ public enum NodeKind
     McdSubFile,
     IffForm,
     IffChunk,
+
+    /// <summary>A root of the Assets tab: all assets of one type.</summary>
+    AssetGroup,
     Error,
 }
 
@@ -33,6 +36,9 @@ public sealed class TreeNodeViewModel
     /// <summary>Extra line for the viewer header, for example the offset inside the parent.</summary>
     public string? Note { get; }
 
+    /// <summary>Short context shown next to the name, for example the archive an asset lives in.</summary>
+    public string Location { get; }
+
     public TreeNodeViewModel(
         string name,
         string path,
@@ -40,8 +46,10 @@ public sealed class TreeNodeViewModel
         long? length = null,
         string? note = null,
         Func<ReadOnlyMemory<byte>>? content = null,
-        Func<IReadOnlyList<TreeNodeViewModel>>? children = null)
+        Func<IReadOnlyList<TreeNodeViewModel>>? children = null,
+        string? location = null)
     {
+        Location = location ?? "";
         Name = name;
         Path = path;
         Kind = kind;
@@ -52,6 +60,8 @@ public sealed class TreeNodeViewModel
     }
 
     public string Detail => Length is { } length ? FormatSize(length) : "";
+
+    public bool HasLocation => Location.Length > 0;
 
     public bool HasContent => _contentLoader is not null;
 
