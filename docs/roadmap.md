@@ -32,7 +32,8 @@ earlier steps.
 ## M4: 3D viewer
 - [ ] Render backend interface, OpenGL backend with PS1 shader switches, port of the software rasteriser as reference.
 - [x] Model viewer, geometry: `ModelForm` / `ModelMesh` reader, `ModelRasterizer` (software, orthographic, flat shading, wireframe), Models group in the Assets tab.
-- [ ] Model viewer, textures and palettes (uv refs into the sprite records of the texture set), Gouraud colour records.
+- [x] Model viewer, textures: sprite table of the set (`ModelUv`), 4 / 8 bpp palettes, uv corners from the render command table of the EXE (`ExeInfo`).
+- [ ] Model viewer: sets from other archives, `w` models, Gouraud colour records, semi-transparency.
 - [ ] Skeleton, animation tracks, skin weights; animation player; glTF export.
 
 ## M5: maps and levels

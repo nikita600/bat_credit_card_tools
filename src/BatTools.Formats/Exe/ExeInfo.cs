@@ -1,0 +1,71 @@
+using System.Buffers.Binary;
+
+namespace BatTools.Formats.Exe;
+
+/// <summary>One entry of the render command table (<c>{u32 handler, u32 flags}</c>, 0x71 entries at 0x800226E8).</summary>
+/// <param name="Handler">Address of the handler function in the EXE (0 = none).</param>
+/// <param name="Flags">Low half: handler flags; high half: mask the request's mask must share a bit with, else the command is skipped.</param>
+public readonly record struct RenderCommandEntry(uint Handler, uint Flags)
+{
+    /// <summary><c>RenderPolys</c>: textured quad <c>POLY_FT4</c>.</summary>
+    public const uint RenderPolys = 0x8002060C;
+
+    /// <summary><c>RenderPolys_2</c> (entry 0x20): textured quad.</summary>
+    public const uint RenderPolys2 = 0x80020A98;
+
+    /// <summary><c>func_80020934</c>: textured triangle <c>POLY_FT3</c>.</summary>
+    public const uint RenderTriangle = 0x80020934;
+
+    public ushort HandlerFlags => (ushort)(Flags & 0xFFFF);
+    public ushort Mask => (ushort)(Flags >> 16);
+
+    /// <summary>True when the handler reads the uv flags the way <c>RenderPolys</c> / the triangle handler do (rotation, mirror, other corners).</summary>
+    public bool UsesUvFlags => Handler is RenderPolys or RenderPolys2 or RenderTriangle;
+}
+
+/// <summary>
+/// What is read from the user's own <c>SLUS_003.93</c> (NTSC-U): the PS-X EXE header and the render command table.
+/// Offsets of the EXE live here and nowhere else (see <c>docs/formats.md</c>); another version is refused.
+/// </summary>
+public sealed class ExeInfo
+{
+    public const int HeaderSize = 0x800;
+    public const uint CommandTableAddress = 0x800226E8;
+    public const int CommandCount = 0x71;
+
+    private ExeInfo(uint loadAddress, IReadOnlyList<RenderCommandEntry> commands)
+    {
+        LoadAddress = loadAddress;
+        Commands = commands;
+    }
+
+    public uint LoadAddress { get; }
+
+    /// <summary>The 0x71 render commands, indexed by the handler number of a primitive record.</summary>
+    public IReadOnlyList<RenderCommandEntry> Commands { get; }
+
+    public static ExeInfo Parse(ReadOnlySpan<byte> exe)
+    {
+        if (exe.Length < HeaderSize || !exe[..8].SequenceEqual("PS-X EXE"u8))
+            throw new InvalidDataException("EXE: no 'PS-X EXE' header at offset 0x0.");
+        var load = BinaryPrimitives.ReadUInt32LittleEndian(exe[0x18..]);
+        var size = BinaryPrimitives.ReadUInt32LittleEndian(exe[0x1C..]);
+        var offset = (long)CommandTableAddress - load + HeaderSize;
+        var length = CommandCount * 8L;
+        if (load > CommandTableAddress || CommandTableAddress + length > (long)load + size || offset + length > exe.Length)
+            throw new InvalidDataException(
+                $"EXE: the command table 0x{CommandTableAddress:X} is outside the image (load address 0x{load:X}, size 0x{size:X}); only the NTSC-U SLUS_003.93 is supported.");
+
+        var commands = new RenderCommandEntry[CommandCount];
+        for (var i = 0; i < commands.Length; i++)
+            commands[i] = new RenderCommandEntry(
+                BinaryPrimitives.ReadUInt32LittleEndian(exe[(int)(offset + i * 8)..]),
+                BinaryPrimitives.ReadUInt32LittleEndian(exe[(int)(offset + i * 8 + 4)..]));
+
+        // Entries 0 and 1 are a quad and a triangle with the two main handlers in every build the research repo knows.
+        if (commands[0].Handler != RenderCommandEntry.RenderPolys || commands[1].Handler != RenderCommandEntry.RenderTriangle)
+            throw new InvalidDataException(
+                $"EXE: render command table entries 0 / 1 are 0x{commands[0].Handler:X} / 0x{commands[1].Handler:X}, expected 0x{RenderCommandEntry.RenderPolys:X} / 0x{RenderCommandEntry.RenderTriangle:X}; only the NTSC-U SLUS_003.93 is supported.");
+        return new ExeInfo(load, commands);
+    }
+}

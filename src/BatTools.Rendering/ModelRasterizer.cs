@@ -8,13 +8,24 @@ namespace BatTools.Rendering;
 /// <param name="Zoom">1 = the model fits the image.</param>
 /// <param name="Solid">Fill the polygons (flat shaded).</param>
 /// <param name="Edges">Draw the polygon outlines.</param>
-/// <param name="CullBackfaces">Drop polygons that face away (winding as the game's <c>NCLIP</c> test); off = lit from both sides.</param>
+/// <param name="CullBackfaces">Drop polygons that face away (the game's <c>NCLIP</c> test, handler flag 0x8000); off = lit from both sides.</param>
+/// <param name="Textured">Use <see cref="ModelTextures"/> when given; polygons without a sprite stay flat shaded.</param>
 /// <param name="ShowUndrawn">Also draw primitives the game never draws (handlers 0x11, 0x1A, 0x1C): a triangle when <c>v[3]</c> is 0, else a quad.</param>
 public readonly record struct ModelViewSettings(
-    float YawDegrees = 30, float PitchDegrees = 15, float Zoom = 1, bool Solid = true, bool Edges = false, bool CullBackfaces = false, bool ShowUndrawn = false);
+    float YawDegrees = 30, float PitchDegrees = 15, float Zoom = 1, bool Solid = true, bool Edges = false, bool CullBackfaces = false, bool ShowUndrawn = false, bool Textured = true);
+
+/// <summary>The pixels of one sprite record (a rectangle of a texture page decoded through its palette), <c>0xAARRGGBB</c>; alpha 0 = transparent.</summary>
+public sealed record SpriteTexture(int Width, int Height, uint[] Argb);
 
 /// <summary>
-/// Software renderer for the geometry of a model: orthographic, z-buffered, flat shading from one light. No textures yet.
+/// Textures of a model: <paramref name="Sprites"/> is the sprite table of its texture set (index = uv index of a primitive; null =
+/// not available) and <paramref name="UvFlags"/> the handler flags per handler number (0x71 entries, only for handlers that read them;
+/// null = all 0).
+/// </summary>
+public sealed record ModelTextures(IReadOnlyList<SpriteTexture?> Sprites, IReadOnlyList<int>? UvFlags = null);
+
+/// <summary>
+/// Software renderer for the geometry of a model: orthographic, z-buffered, flat shading from one light; textured through <see cref="ModelTextures"/> when given.
 /// The model is in game units (y down, as on the PS1 screen); the conversion to float happens here, as the architecture
 /// notes require. Output is <c>0xAARRGGBB</c>, row-major.
 /// </summary>
@@ -23,7 +34,7 @@ public static class ModelRasterizer
     public const uint Background = 0xFF20242A;
     private const uint EdgeColour = 0xFF00E0FF;
 
-    public static uint[] Render(ModelMesh mesh, ModelViewSettings settings, int width, int height)
+    public static uint[] Render(ModelMesh mesh, ModelViewSettings settings, int width, int height, ModelTextures? textures = null)
     {
         var pixels = new uint[width * height];
         Array.Fill(pixels, Background);
@@ -50,7 +61,9 @@ public static class ModelRasterizer
         for (var i = 0; i < projected.Length; i++)
         {
             var v = mesh.Vertices[i];
-            float x = v.X - cx, y = v.Y - cy, z = v.Z - cz;
+            // The files are y down (PS1 screen) and the game stands models up with the actor matrix; for the viewer the model is
+            // turned 180 degrees about X (y and z negated, no mirroring) so that it stands upright.
+            float x = v.X - cx, y = -(v.Y - cy), z = -(v.Z - cz);
             // Yaw about Y, then pitch about X.
             var x1 = x * cosY + z * sinY;
             var z1 = -x * sinY + z * cosY;
@@ -69,6 +82,7 @@ public static class ModelRasterizer
             {
                 if (!TryGather(primitive, projected, settings.ShowUndrawn, poly, out var count))
                     continue;
+                var sprite = settings.Textured ? AssignUv(primitive, count, textures, poly) : null;
                 for (var t = 1; t + 1 < count; t++)
                 {
                     var a = poly[0];
@@ -78,9 +92,9 @@ public static class ModelRasterizer
                     if (area == 0)
                         continue;
                     var facing = Facing(a, b, c);
-                    if (settings.CullBackfaces && facing < 0)
+                    if (settings.CullBackfaces && facing > 0)
                         continue;
-                    FillTriangle(pixels, depth, width, height, a, b, c, Shade(a, b, c, facing));
+                    FillTriangle(pixels, depth, width, height, a, b, c, Shade(a, b, c, facing), sprite);
                 }
             }
         }
@@ -93,7 +107,7 @@ public static class ModelRasterizer
             {
                 if (!TryGather(primitive, projected, settings.ShowUndrawn, poly, out var count))
                     continue;
-                if (settings.CullBackfaces && Facing(poly[0], poly[1], poly[2]) < 0)
+                if (settings.CullBackfaces && Facing(poly[0], poly[1], poly[2]) > 0)
                     continue;
                 for (var i = 0; i < count; i++)
                     DrawLine(pixels, depth, width, height, poly[i], poly[(i + 1) % count], bias);
@@ -102,7 +116,7 @@ public static class ModelRasterizer
         return pixels;
     }
 
-    private readonly record struct Vec(float X, float Y, float Z);
+    private readonly record struct Vec(float X, float Y, float Z, float U = 0, float V = 0);
 
     /// <summary>Collects the screen vertices of a primitive in outline order (<c>v0, v1, v2[, v3]</c>); false for anything not drawn.</summary>
     private static bool TryGather(ModelPrimitive p, Vec[] projected, bool showUndrawn, Span<Vec> poly, out int count)
@@ -126,10 +140,37 @@ public static class ModelRasterizer
         return true;
     }
 
-    /// <summary>Sign of the facing: positive for polygons whose screen winding is counter-clockwise on a y-down screen.</summary>
+    /// <summary>
+    /// Gives the polygon vertices their sprite coordinates (0..1) and returns the sprite, or null when the primitive has none
+    /// (no table, uv index past the table, a page other than 0, a sprite that could not be decoded).
+    /// </summary>
+    private static SpriteTexture? AssignUv(ModelPrimitive p, int count, ModelTextures? textures, Span<Vec> poly)
+    {
+        if (textures is null || p.UvPage != 0 || p.UvIndex >= textures.Sprites.Count || textures.Sprites[p.UvIndex] is not { } sprite)
+            return null;
+        var flags = textures.UvFlags is { } table && p.EffectiveHandler < table.Count ? table[p.EffectiveHandler] : 0;
+        var corners = ModelUv.CornersFor(count == 4 ? PrimitiveShape.Quad : PrimitiveShape.Triangle, flags);
+        for (var i = 0; i < count; i++)
+        {
+            var corner = corners[i];
+            poly[i] = poly[i] with
+            {
+                U = corner is UvCorner.TopRight or UvCorner.BottomRight ? 1 : 0,
+                V = corner is UvCorner.BottomLeft or UvCorner.BottomRight ? 1 : 0,
+            };
+        }
+        return sprite;
+    }
+
+    /// <summary>
+    /// Orientation of the outline <c>v0, v1, v2</c> on the y-down screen. The game draws a quad as GPU vertices <c>v3, v2, v0, v1</c>
+    /// and drops it when <c>NCLIP &lt; 0</c>, which for the outline <c>v0, v1, v2</c> means: front faces have a <b>negative</b> value
+    /// here, back faces a positive one.
+    /// </summary>
     private static float Facing(Vec a, Vec b, Vec c) => (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
 
-    private static uint Shade(Vec a, Vec b, Vec c, float facing)
+    /// <summary>Light level 0.3 .. 1 of a triangle.</summary>
+    private static float Shade(Vec a, Vec b, Vec c, float facing)
     {
         // Normal from the projected triangle (z is depth towards the viewer's far side); light comes from upper left, in front.
         float ux = b.X - a.X, uy = b.Y - a.Y, uz = b.Z - a.Z;
@@ -137,7 +178,7 @@ public static class ModelRasterizer
         float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
         var length = MathF.Sqrt(nx * nx + ny * ny + nz * nz);
         if (length == 0)
-            return 0xFF808080;
+            return 0.6f;
         if (facing < 0)
         {
             nx = -nx; ny = -ny; nz = -nz;
@@ -147,12 +188,10 @@ public static class ModelRasterizer
         const float lx = -0.4f, ly = -0.5f, lz = 0.75f;
         var lightLength = MathF.Sqrt(lx * lx + ly * ly + lz * lz);
         var dot = (nx * lx + ny * ly + nz * lz) / (length * lightLength);
-        var level = 0.3f + 0.7f * Math.Clamp(dot, 0, 1);
-        var grey = (byte)Math.Clamp((int)(level * 230), 0, 255);
-        return 0xFF000000u | (uint)(grey * 0x010101);
+        return 0.3f + 0.7f * Math.Clamp(dot, 0, 1);
     }
 
-    private static void FillTriangle(uint[] pixels, float[] depth, int width, int height, Vec a, Vec b, Vec c, uint colour)
+    private static void FillTriangle(uint[] pixels, float[] depth, int width, int height, Vec a, Vec b, Vec c, float level, SpriteTexture? sprite)
     {
         var minX = Math.Max(0, (int)MathF.Floor(Math.Min(a.X, Math.Min(b.X, c.X))));
         var maxX = Math.Min(width - 1, (int)MathF.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X))));
@@ -172,9 +211,33 @@ public static class ModelRasterizer
             var i = y * width + x;
             if (z >= depth[i])
                 continue;
+            uint colour;
+            if (sprite is null)
+            {
+                var grey = (uint)Math.Clamp((int)(level * 230), 0, 255);
+                colour = 0xFF000000u | grey * 0x010101u;
+            }
+            else
+            {
+                var u = w0 * a.U + w1 * b.U + w2 * c.U;
+                var v = w0 * a.V + w1 * b.V + w2 * c.V;
+                var texel = sprite.Argb[Math.Clamp((int)(v * sprite.Height), 0, sprite.Height - 1) * sprite.Width +
+                                        Math.Clamp((int)(u * sprite.Width), 0, sprite.Width - 1)];
+                if (texel >> 24 == 0)
+                    continue; // transparent: no pixel, no depth
+                colour = Modulate(texel, 0.6f + 0.4f * level);
+            }
             depth[i] = z;
             pixels[i] = colour;
         }
+    }
+
+    private static uint Modulate(uint argb, float factor)
+    {
+        uint r = (uint)Math.Min(255, (int)(((argb >> 16) & 0xFF) * factor));
+        uint g = (uint)Math.Min(255, (int)(((argb >> 8) & 0xFF) * factor));
+        uint b = (uint)Math.Min(255, (int)((argb & 0xFF) * factor));
+        return 0xFF000000u | r << 16 | g << 8 | b;
     }
 
     private static void DrawLine(uint[] pixels, float[] depth, int width, int height, Vec from, Vec to, float bias)

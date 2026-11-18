@@ -10,7 +10,7 @@ namespace BatTools.Formats.Tests;
 public class ModelFormTests
 {
     /// <summary>A synthetic M chunk: 4 vertices, one quad and one triangle, 2 attachment points, optional padding.</summary>
-    private static byte[] MeshChunk(int padding = 0)
+    internal static byte[] MeshChunk(int padding = 0)
     {
         const int vertices = 4, primitives = 2, points = 2;
         var data = new byte[0x14 + primitives * 12 + vertices * 6 + points * 2 + padding];

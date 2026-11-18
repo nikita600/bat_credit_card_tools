@@ -2,7 +2,9 @@ using System.Collections.ObjectModel;
 using BatTools.App.Services;
 using BatTools.Formats.Clues;
 using BatTools.Formats.Demos;
+using BatTools.Formats;
 using BatTools.Formats.Disc;
+using BatTools.Formats.Exe;
 using BatTools.Formats.Enemies;
 using BatTools.Formats.Levels;
 using BatTools.Formats.Maps;
@@ -28,6 +30,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private readonly IWindowServices _window;
     private DiscImageFiles? _image;
     private int _selectionVersion;
+    private (IReadOnlyList<int>? Flags, string? Note)? _uvFlags;
 
     public MainWindowViewModel(IWindowServices window) => _window = window;
 
@@ -109,6 +112,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private void CloseImage()
     {
         _selectionVersion++;
+        _uvFlags = null;
         SelectedNode = null;
         SelectedAssetNode = null;
         Roots.Clear();
@@ -173,9 +177,14 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         Viewer = new MessageViewerViewModel(node.Path, "Reading…");
         try
         {
-            var bytes = await Task.Run(node.ReadContent);
+            var files = _image;
+            var (bytes, textures) = await Task.Run(() =>
+            {
+                var content = node.ReadContent();
+                return (content, files is not null ? LoadModelTextures(files, node, content) : null);
+            });
             if (version == _selectionVersion)
-                Viewer = CreateViewer(node, bytes);
+                Viewer = CreateViewer(node, bytes, textures);
         }
         catch (Exception exception)
         {
@@ -185,7 +194,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Picks the viewer for a node by its content; the hex dump is the fallback.</summary>
-    private static ViewerViewModel CreateViewer(TreeNodeViewModel node, ReadOnlyMemory<byte> bytes)
+    private static ViewerViewModel CreateViewer(TreeNodeViewModel node, ReadOnlyMemory<byte> bytes, ModelTextureSet? modelTextures = null)
     {
         if (node.Kind is NodeKind.File or NodeKind.McdSubFile or NodeKind.IffForm && TexturePageSet.IsTextureForm(bytes.Span))
         {
@@ -236,7 +245,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             try
             {
-                return new ModelViewerViewModel(node, ModelForm.Read(bytes.Span), bytes.Length);
+                return new ModelViewerViewModel(node, ModelForm.Read(bytes.Span), bytes.Length, modelTextures);
             }
             catch (InvalidDataException exception)
             {
@@ -354,6 +363,38 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             }
         }
         return new HexViewerViewModel(node, bytes);
+    }
+
+    /// <summary>Textures of a model form (null for anything else). Runs on a worker thread; failures only mean "no textures".</summary>
+    private ModelTextureSet? LoadModelTextures(IGameFiles files, TreeNodeViewModel node, ReadOnlyMemory<byte> bytes)
+    {
+        if (node.Kind is not (NodeKind.File or NodeKind.McdSubFile) || !ModelForm.IsModelForm(bytes.Span))
+            return null;
+        try
+        {
+            var (flags, note) = _uvFlags ??= ReadUvFlags(files);
+            return ModelTextureLoader.Load(files, node.Path, ModelForm.Read(bytes.Span), flags, note);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or IOException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The uv flags of the render command table from the disc's EXE; without it triangles and mirrored quads are drawn with flags 0.</summary>
+    private static (IReadOnlyList<int>? Flags, string? Note) ReadUvFlags(IGameFiles files)
+    {
+        var path = files.EnumeratePaths().FirstOrDefault(p => !p.Contains('/') && p.StartsWith("SLUS_", StringComparison.OrdinalIgnoreCase));
+        if (path is null)
+            return (null, "no SLUS_* executable on the disc: uv flags (triangle rotation, mirrored quads) assumed 0");
+        try
+        {
+            return (ModelTextureLoader.UvFlagsOf(ExeInfo.Parse(files.ReadAll(path).Span)), null);
+        }
+        catch (InvalidDataException exception)
+        {
+            return (null, $"{exception.Message} Uv flags assumed 0.");
+        }
     }
 
     public void Dispose() => _image?.Dispose();

@@ -365,6 +365,7 @@
               <StackPanel Orientation="Horizontal" Spacing="16">
                 <CheckBox Content="Solid" IsChecked="{Binding Solid}" />
                 <CheckBox Content="Edges" IsChecked="{Binding Edges}" />
+                <CheckBox Content="Textures" IsChecked="{Binding Textured}" IsEnabled="{Binding HasTextures}" />
                 <CheckBox Content="Cull back faces" IsChecked="{Binding CullBackfaces}" />
                 <CheckBox Content="Show undrawn (handlers 0x11, 0x1A, 0x1C)" IsChecked="{Binding ShowUndrawn}" />
               </StackPanel>
@@ -377,6 +378,7 @@
                 <Slider Grid.Row="2" Grid.Column="1" Minimum="0.25" Maximum="4" Value="{Binding ZoomFactor}" />
               </Grid>
               <SelectableTextBlock Text="{Binding Details}" Classes="mono" Opacity="0.8" />
+              <SelectableTextBlock Text="{Binding TextureNotes}" IsVisible="{Binding HasTextureNotes}" Classes="mono" Opacity="0.8" />
             </StackPanel>
             <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
               <v:PixelImageView Image="{Binding Image}" Zoom="1" ShowRects="False"
