@@ -360,8 +360,16 @@
           </ListBox>
           <GridSplitter Grid.Column="1" Width="4" ResizeDirection="Columns"
                         Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
-          <DockPanel Grid.Column="2">
-            <StackPanel DockPanel.Dock="Top" Margin="12,8" Spacing="4">
+          <Grid Grid.Column="2" RowDefinitions="*,Auto,280">
+            <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+              <v:PixelImageView Image="{Binding Image}" Zoom="1" ShowRects="False"
+                                Orbit="True" Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}"
+                                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
+            </ScrollViewer>
+            <GridSplitter Grid.Row="1" Height="4" ResizeDirection="Rows" HorizontalAlignment="Stretch"
+                          Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
+            <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="12,8" Spacing="4">
               <StackPanel Orientation="Horizontal" Spacing="16">
                 <CheckBox Content="Solid" IsChecked="{Binding Solid}" />
                 <CheckBox Content="Edges" IsChecked="{Binding Edges}" />
@@ -373,14 +381,7 @@
                 <Button Content="Export glTF…" Command="{Binding ExportGltfCommand}" />
                 <TextBlock Text="{Binding ExportStatus}" VerticalAlignment="Center" Opacity="0.8" TextWrapping="Wrap" />
               </StackPanel>
-              <Grid ColumnDefinitions="60,*" RowDefinitions="Auto,Auto,Auto">
-                <TextBlock Grid.Row="0" Text="Yaw" VerticalAlignment="Center" />
-                <Slider Grid.Row="0" Grid.Column="1" Minimum="-180" Maximum="180" Value="{Binding Yaw}" />
-                <TextBlock Grid.Row="1" Text="Pitch" VerticalAlignment="Center" />
-                <Slider Grid.Row="1" Grid.Column="1" Minimum="-90" Maximum="90" Value="{Binding Pitch}" />
-                <TextBlock Grid.Row="2" Text="Zoom" VerticalAlignment="Center" />
-                <Slider Grid.Row="2" Grid.Column="1" Minimum="0.25" Maximum="4" Value="{Binding ZoomFactor}" />
-              </Grid>
+              <TextBlock Text="Drag with the left mouse button to rotate, mouse wheel to zoom." Opacity="0.6" />
               <StackPanel IsVisible="{Binding HasSkeleton}" Spacing="4">
                 <StackPanel Orientation="Horizontal" Spacing="16">
                   <CheckBox Content="Pose" IsChecked="{Binding ShowPose}" />
@@ -423,11 +424,8 @@
               <SelectableTextBlock Text="{Binding Details}" Classes="mono" Opacity="0.8" />
               <SelectableTextBlock Text="{Binding TextureNotes}" IsVisible="{Binding HasTextureNotes}" Classes="mono" Opacity="0.8" />
             </StackPanel>
-            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-              <v:PixelImageView Image="{Binding Image}" Zoom="1" ShowRects="False"
-                                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
             </ScrollViewer>
-          </DockPanel>
+          </Grid>
         </Grid>
       </DockPanel>
     </DataTemplate>
