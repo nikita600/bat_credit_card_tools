@@ -32,9 +32,11 @@ earlier steps.
 ## M4: 3D viewer
 - [x] OpenGL renderer for the model and map viewers (`ModelGlRenderer`, `ModelSceneBuilder`, `ModelCamera`, `SpriteAtlas`; GL 3.3 core
   and ES 3.0): same look as the software rasteriser (flat light, nearest sprite texels from one atlas, vertex colours, outlines, bones),
-  turning and zooming change uniforms only. The software rasteriser stays as the reference and the fallback (checkbox "OpenGL").
+  turning and zooming change uniforms only. The software rasteriser stays as the reference and the fallback (View menu > OpenGL).
 - [x] Fly camera in the GL views (`FlyCamera`, perspective): WASD / arrows, Q / E, Shift, mouse look, wheel dolly; speed scales with the
   scene. The orbit zoom of the GL views has no practical limit (0.001 .. 100000).
+- [x] View menu with the display switches shared by all 3D viewers (OpenGL, fly camera - on by default, solid, edges, textures, cull back faces,
+  show undrawn): set once, they apply to every model and map viewer (`ViewOptions`).
 - [x] Software rasteriser: edge-function fill, parallel bands, reused buffers, frames drawn on a worker thread (newest request wins).
 - [ ] Render backend interface and PS1 shader switches (affine mapping, vertex snapping, 15 bit colour, fog, semi-transparency, CLUT in the shader).
 - [x] Model viewer, geometry: `ModelForm` / `ModelMesh` reader, `ModelRasterizer` (software, orthographic, flat shading, wireframe), Models group in the Assets tab.

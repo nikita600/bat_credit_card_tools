@@ -13,7 +13,7 @@ namespace BatTools.App.ViewModels;
 /// turned with the mouse like a model; and the 64 x 64 cells seen from above (x to the right, z down), coloured by a chosen byte of the
 /// cell record. Lighting is not applied (the game tints polygons with the light colours of the piece), so surfaces are flat shaded.
 /// </summary>
-public sealed partial class MapViewerViewModel : ViewerViewModel
+public sealed partial class MapViewerViewModel : ViewerViewModel, IDisposable
 {
     public const int ImageWidth = 800;
     public const int ImageHeight = 600;
@@ -25,9 +25,11 @@ public sealed partial class MapViewerViewModel : ViewerViewModel
 
     private readonly FrameRenderer _frames;
 
-    public MapViewerViewModel(TreeNodeViewModel node, MapPiece map, int fileSize, MapTextureSet? textures = null)
+    public MapViewerViewModel(TreeNodeViewModel node, MapPiece map, int fileSize, ViewOptions options, MapTextureSet? textures = null)
     {
         _frames = new FrameRenderer(ImageWidth, ImageHeight, image => Image3D = image);
+        Options = options;
+        Options.PropertyChanged += OnOptionsChanged;
         _map = map;
         _textures = textures;
         _primitives = map.ResolvedPrimitives(textures?.HandlerFlags);
@@ -38,10 +40,15 @@ public sealed partial class MapViewerViewModel : ViewerViewModel
         Sources = textures?.Sources ?? [];
         HasTextures = Sources.Any(s => s.Pages.Any(p => p is { Count: > 0 }));
         _selectedSource = Sources.FirstOrDefault();
-        _textured = HasTextures;
         _image = Render();
         (_fit, _minHeight, _maxHeight) = FrameOf(map.MeshVertices);
         Render3D();
+    }
+
+    public void Dispose()
+    {
+        Options.PropertyChanged -= OnOptionsChanged;
+        _frames.Stop();
     }
 
     private readonly ModelVertex[] _fit;
@@ -93,20 +100,18 @@ public sealed partial class MapViewerViewModel : ViewerViewModel
     [ObservableProperty]
     private double _panY;
 
-    [ObservableProperty]
-    private bool _solid = true;
+    /// <summary>The shared display settings (View menu).</summary>
+    public ViewOptions Options { get; }
 
-    [ObservableProperty]
-    private bool _edges;
+    private bool Solid => Options.Solid;
+    private bool Edges => Options.Edges;
+    private bool CullBackfaces => Options.CullBackfaces;
+    private bool ShowUndrawn => Options.ShowUndrawn;
+    private bool UseOpenGl => Options.UseOpenGl;
+    private bool FlyMode => Options.FlyMode;
 
-    [ObservableProperty]
-    private bool _textured;
-
-    [ObservableProperty]
-    private bool _cullBackfaces;
-
-    [ObservableProperty]
-    private bool _showUndrawn;
+    /// <summary>Sprites are used when the option is on and this file has some.</summary>
+    private bool Textured => Options.Textured && HasTextures;
 
     /// <summary>Height clip, 1 = everything; lower values hide polygons that lie wholly above (ceilings and roofs of interiors).</summary>
     [ObservableProperty]
@@ -119,11 +124,6 @@ public sealed partial class MapViewerViewModel : ViewerViewModel
     partial void OnZoomFactorChanged(double value) => RenderView();
     partial void OnPanXChanged(double value) => RenderView();
     partial void OnPanYChanged(double value) => RenderView();
-    partial void OnSolidChanged(bool value) => Render3D();
-    partial void OnEdgesChanged(bool value) => Render3D();
-    partial void OnTexturedChanged(bool value) => Render3D();
-    partial void OnCullBackfacesChanged(bool value) => Render3D();
-    partial void OnShowUndrawnChanged(bool value) => Render3D();
 
     /// <summary>A change of the viewpoint only: the bitmap path draws again, the GL view turns its uniforms without any work here.</summary>
     private void RenderView()
@@ -131,26 +131,6 @@ public sealed partial class MapViewerViewModel : ViewerViewModel
         if (!UseOpenGl)
             Render3D();
     }
-
-    /// <summary>Draw with OpenGL (off: the software rasteriser into a bitmap). Falls back to off when GL cannot start.</summary>
-    [ObservableProperty]
-    private bool _useOpenGl = true;
-
-    partial void OnUseOpenGlChanged(bool value) => Render3D();
-
-    /// <summary>The GL view could not create its context or shaders (set by the view).</summary>
-    [ObservableProperty]
-    private bool _glFailed;
-
-    partial void OnGlFailedChanged(bool value)
-    {
-        if (value)
-            UseOpenGl = false;
-    }
-
-    /// <summary>GL renderer and version, or why GL could not be used (set by the view).</summary>
-    [ObservableProperty]
-    private string _glStatus = "";
 
     /// <summary>What the GL view draws; the same instance is rebuilt in place, <see cref="SceneStamp"/> tells when.</summary>
     [ObservableProperty]
@@ -161,20 +141,32 @@ public sealed partial class MapViewerViewModel : ViewerViewModel
 
     private readonly ModelSceneBuilder _sceneBuilder = new();
 
-    /// <summary>Fly through the scene with a perspective camera (WASD / arrows) instead of orbiting it; GL only.</summary>
-    [ObservableProperty]
-    private bool _flyMode;
-
     /// <summary>The fly camera; the input layer moves it in place and bumps <see cref="CameraStamp"/>.</summary>
     public FlyCamera FlyCamera { get; } = new();
 
     [ObservableProperty]
     private int _cameraStamp;
 
-    partial void OnFlyModeChanged(bool value)
+    private bool _flyFramed;
+
+    /// <summary>A display setting changed in the View menu: draw again; the fly camera is put in front of the scene when it is switched on.</summary>
+    private void OnOptionsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (value)
-            FrameFlyCamera();
+        switch (e.PropertyName)
+        {
+            case nameof(ViewOptions.FlyMode):
+                if (Options.FlyMode)
+                    FrameFlyCamera();
+                break;
+            case nameof(ViewOptions.Solid):
+            case nameof(ViewOptions.Edges):
+            case nameof(ViewOptions.Textured):
+            case nameof(ViewOptions.CullBackfaces):
+            case nameof(ViewOptions.ShowUndrawn):
+            case nameof(ViewOptions.UseOpenGl):
+                Render3D();
+                break;
+        }
     }
 
     /// <summary>Puts the fly camera in front of the scene, looking the way the orbit view looks now.</summary>
@@ -184,11 +176,16 @@ public sealed partial class MapViewerViewModel : ViewerViewModel
             return;
         var orbit = new ModelCamera(new ModelViewSettings((float)Yaw, (float)Pitch, 1), scene.FitMin, scene.FitMax, scene.DepthRadius, 640, 480);
         FlyCamera.Frame(scene.FitMin, scene.FitMax, scene.DepthRadius, orbit.ViewDirection);
+        _flyFramed = true;
         CameraStamp++;
     }
 
-    private void UpdateFlyScene(ModelScene scene) =>
+    private void UpdateFlyScene(ModelScene scene)
+    {
         FlyCamera.UpdateScene((scene.FitMin + scene.FitMax) / 2, scene.DepthRadius);
+        if (Options.FlyMode && !_flyFramed)
+            FrameFlyCamera(); // the first scene of this file (or a new model): start in front of it
+    }
 
     /// <summary>Asks the worker for a new 3D picture with the current settings (the newest request wins; see <see cref="FrameRenderer"/>).</summary>
     private void Render3D()

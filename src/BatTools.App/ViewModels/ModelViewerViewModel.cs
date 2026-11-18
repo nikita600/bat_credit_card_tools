@@ -51,14 +51,15 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
     private ModelSkin? _skin;
     private bool _updating;
 
-    public ModelViewerViewModel(TreeNodeViewModel node, ModelForm form, int formSize, ModelTextureSet? textures = null)
+    public ModelViewerViewModel(TreeNodeViewModel node, ModelForm form, int formSize, ViewOptions options, ModelTextureSet? textures = null)
     {
         _frames = new FrameRenderer(ImageWidth, ImageHeight, image => Image = image);
+        Options = options;
+        Options.PropertyChanged += OnOptionsChanged;
         _form = form;
         _textures = textures;
         _sine = textures?.Sine ?? SineTable.Computed;
         HasTextures = textures?.HasAny == true;
-        _textured = HasTextures;
         TextureNotes = textures is null
             ? ""
             : string.Join('\n', textures.Sets.Values.Select(s => s.Note).Append(textures.ExeNote ?? "").Where(n => n.Length > 0));
@@ -102,20 +103,18 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
     [ObservableProperty]
     private double _panY;
 
-    [ObservableProperty]
-    private bool _solid = true;
+    /// <summary>The shared display settings (View menu).</summary>
+    public ViewOptions Options { get; }
 
-    [ObservableProperty]
-    private bool _edges;
+    private bool Solid => Options.Solid;
+    private bool Edges => Options.Edges;
+    private bool CullBackfaces => Options.CullBackfaces;
+    private bool ShowUndrawn => Options.ShowUndrawn;
+    private bool UseOpenGl => Options.UseOpenGl;
+    private bool FlyMode => Options.FlyMode;
 
-    [ObservableProperty]
-    private bool _cullBackfaces;
-
-    [ObservableProperty]
-    private bool _showUndrawn;
-
-    [ObservableProperty]
-    private bool _textured;
+    /// <summary>Sprites are used when the option is on and this file has some.</summary>
+    private bool Textured => Options.Textured && HasTextures;
 
     /// <summary>The selected mesh has a skeleton and a skin.</summary>
     [ObservableProperty]
@@ -240,9 +239,8 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
         SetFrame(0, SelectedAnimation?.Animation);
         BoneInfo = HasSkeleton ? DescribeBones(_skeleton!, _skin!, value!.Mesh) : "";
         _updating = false;
+        _flyFramed = false; // another model: the fly camera goes in front of it when its scene is built
         Render();
-        if (FlyMode)
-            FrameFlyCamera(); // another model: look at it
     }
 
     partial void OnSelectedAnimationChanged(AnimationItem? value)
@@ -352,6 +350,7 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
 
     public void Dispose()
     {
+        Options.PropertyChanged -= OnOptionsChanged;
         StopPlayback();
         _frames.Stop();
     }
@@ -361,11 +360,6 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
     partial void OnZoomFactorChanged(double value) => RenderView();
     partial void OnPanXChanged(double value) => RenderView();
     partial void OnPanYChanged(double value) => RenderView();
-    partial void OnSolidChanged(bool value) => Render();
-    partial void OnEdgesChanged(bool value) => Render();
-    partial void OnCullBackfacesChanged(bool value) => Render();
-    partial void OnShowUndrawnChanged(bool value) => Render();
-    partial void OnTexturedChanged(bool value) => Render();
     partial void OnShowPoseChanged(bool value) => Render();
     partial void OnShowSkeletonChanged(bool value) => Render();
     partial void OnShowWeightsChanged(bool value) => Render();
@@ -377,26 +371,6 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
             Render();
     }
 
-    /// <summary>Draw with OpenGL (off: the software rasteriser into a bitmap). Falls back to off when GL cannot start.</summary>
-    [ObservableProperty]
-    private bool _useOpenGl = true;
-
-    partial void OnUseOpenGlChanged(bool value) => Render();
-
-    /// <summary>The GL view could not create its context or shaders (set by the view).</summary>
-    [ObservableProperty]
-    private bool _glFailed;
-
-    partial void OnGlFailedChanged(bool value)
-    {
-        if (value)
-            UseOpenGl = false;
-    }
-
-    /// <summary>GL renderer and version, or why GL could not be used (set by the view).</summary>
-    [ObservableProperty]
-    private string _glStatus = "";
-
     /// <summary>What the GL view draws; the same instance is rebuilt in place, <see cref="SceneStamp"/> tells when.</summary>
     [ObservableProperty]
     private ModelScene? _scene;
@@ -406,20 +380,32 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
 
     private readonly ModelSceneBuilder _sceneBuilder = new();
 
-    /// <summary>Fly through the scene with a perspective camera (WASD / arrows) instead of orbiting it; GL only.</summary>
-    [ObservableProperty]
-    private bool _flyMode;
-
     /// <summary>The fly camera; the input layer moves it in place and bumps <see cref="CameraStamp"/>.</summary>
     public FlyCamera FlyCamera { get; } = new();
 
     [ObservableProperty]
     private int _cameraStamp;
 
-    partial void OnFlyModeChanged(bool value)
+    private bool _flyFramed;
+
+    /// <summary>A display setting changed in the View menu: draw again; the fly camera is put in front of the scene when it is switched on.</summary>
+    private void OnOptionsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (value)
-            FrameFlyCamera();
+        switch (e.PropertyName)
+        {
+            case nameof(ViewOptions.FlyMode):
+                if (Options.FlyMode)
+                    FrameFlyCamera();
+                break;
+            case nameof(ViewOptions.Solid):
+            case nameof(ViewOptions.Edges):
+            case nameof(ViewOptions.Textured):
+            case nameof(ViewOptions.CullBackfaces):
+            case nameof(ViewOptions.ShowUndrawn):
+            case nameof(ViewOptions.UseOpenGl):
+                Render();
+                break;
+        }
     }
 
     /// <summary>Puts the fly camera in front of the scene, looking the way the orbit view looks now.</summary>
@@ -429,11 +415,16 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
             return;
         var orbit = new ModelCamera(new ModelViewSettings((float)Yaw, (float)Pitch, 1), scene.FitMin, scene.FitMax, scene.DepthRadius, 640, 480);
         FlyCamera.Frame(scene.FitMin, scene.FitMax, scene.DepthRadius, orbit.ViewDirection);
+        _flyFramed = true;
         CameraStamp++;
     }
 
-    private void UpdateFlyScene(ModelScene scene) =>
+    private void UpdateFlyScene(ModelScene scene)
+    {
         FlyCamera.UpdateScene((scene.FitMin + scene.FitMax) / 2, scene.DepthRadius);
+        if (Options.FlyMode && !_flyFramed)
+            FrameFlyCamera(); // the first scene of this file (or a new model): start in front of it
+    }
 
     private void RenderUnlessUpdating()
     {

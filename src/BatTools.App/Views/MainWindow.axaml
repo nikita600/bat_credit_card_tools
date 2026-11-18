@@ -363,38 +363,27 @@
                         Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
           <Grid Grid.Column="2" RowDefinitions="*,Auto,280">
             <Grid Grid.Row="0">
-              <ScrollViewer IsVisible="{Binding !UseOpenGl}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+              <ScrollViewer IsVisible="{Binding !Options.UseOpenGl}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
                 <v:PixelImageView Image="{Binding Image}" Zoom="1" ShowRects="False"
                                   Orbit="True" Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
                                   HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
               </ScrollViewer>
-              <v:ModelGlView IsVisible="{Binding UseOpenGl}" Margin="12"
+              <v:ModelGlView IsVisible="{Binding Options.UseOpenGl}" Margin="12"
                              Scene="{Binding Scene}" SceneStamp="{Binding SceneStamp}"
                              Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
-                             FlyMode="{Binding FlyMode}" Fly="{Binding FlyCamera}" CameraStamp="{Binding CameraStamp}"
-                             GlFailed="{Binding GlFailed}" GlStatus="{Binding GlStatus}" />
-              <v:OrbitSurface IsVisible="{Binding UseOpenGl}" Margin="12"
+                             FlyMode="{Binding Options.FlyMode}" Fly="{Binding FlyCamera}" CameraStamp="{Binding CameraStamp}"
+                             GlFailed="{Binding Options.GlFailed}" GlStatus="{Binding Options.GlStatus}" />
+              <v:OrbitSurface IsVisible="{Binding Options.UseOpenGl}" Margin="12"
                              Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
-                               FlyMode="{Binding FlyMode}" Fly="{Binding FlyCamera}" CameraStamp="{Binding CameraStamp}" />
+                               FlyMode="{Binding Options.FlyMode}" Fly="{Binding FlyCamera}" CameraStamp="{Binding CameraStamp}" />
             </Grid>
             <GridSplitter Grid.Row="1" Height="4" ResizeDirection="Rows" HorizontalAlignment="Stretch"
                           Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
             <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="12,8" Spacing="4">
-              <StackPanel Orientation="Horizontal" Spacing="16">
-                <CheckBox Content="Solid" IsChecked="{Binding Solid}" />
-                <CheckBox Content="Edges" IsChecked="{Binding Edges}" />
-                <CheckBox Content="Textures" IsChecked="{Binding Textured}" IsEnabled="{Binding HasTextures}" />
-                <CheckBox Content="Cull back faces" IsChecked="{Binding CullBackfaces}" />
-                <CheckBox Content="Show undrawn (handlers 0x11, 0x1A, 0x1C)" IsChecked="{Binding ShowUndrawn}" />
-              </StackPanel>
-              <StackPanel Orientation="Horizontal" Spacing="12">
-                <CheckBox Content="OpenGL" IsChecked="{Binding UseOpenGl}" IsEnabled="{Binding !GlFailed}" />
-                <CheckBox Content="Fly camera" IsChecked="{Binding FlyMode}" IsEnabled="{Binding UseOpenGl}" />
-                <TextBlock Text="{Binding GlStatus}" VerticalAlignment="Center" Opacity="0.6" TextWrapping="Wrap" />
-              </StackPanel>
-              <TextBlock IsVisible="{Binding FlyMode}" Opacity="0.6" TextWrapping="Wrap"
-                         Text="Fly camera: click the view first. W A S D or arrows move, Q / E (or Page Down / Up) go down / up, Shift is four times faster, left drag looks around, the wheel moves forward / back." />
+              <TextBlock Text="{Binding Options.GlStatus}" IsVisible="{Binding Options.UseOpenGl}" Opacity="0.6" TextWrapping="Wrap" />
+              <TextBlock IsVisible="{Binding Options.FlyActive}" Opacity="0.6" TextWrapping="Wrap"
+                         Text="Fly camera (View menu): click the view first. W A S D or arrows move, Q / E (or Page Down / Up) go down / up, Shift is four times faster, left drag looks around, the wheel moves forward / back." />
               <StackPanel Orientation="Horizontal" Spacing="12">
                 <Button Content="Export glTF…" Command="{Binding ExportGltfCommand}" />
                 <TextBlock Text="{Binding ExportStatus}" VerticalAlignment="Center" Opacity="0.8" TextWrapping="Wrap" />
@@ -461,38 +450,27 @@
           <TabItem Header="3D">
             <Grid RowDefinitions="*,Auto,240">
               <Grid Grid.Row="0">
-                <ScrollViewer IsVisible="{Binding !UseOpenGl}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer IsVisible="{Binding !Options.UseOpenGl}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
                   <v:PixelImageView Image="{Binding Image3D}" Zoom="1" ShowRects="False"
                                     Orbit="True" Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
                                     HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
                 </ScrollViewer>
-                <v:ModelGlView IsVisible="{Binding UseOpenGl}" Margin="12"
+                <v:ModelGlView IsVisible="{Binding Options.UseOpenGl}" Margin="12"
                                Scene="{Binding Scene}" SceneStamp="{Binding SceneStamp}"
                                Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
-                               FlyMode="{Binding FlyMode}" Fly="{Binding FlyCamera}" CameraStamp="{Binding CameraStamp}"
-                             GlFailed="{Binding GlFailed}" GlStatus="{Binding GlStatus}" />
-                <v:OrbitSurface IsVisible="{Binding UseOpenGl}" Margin="12"
+                               FlyMode="{Binding Options.FlyMode}" Fly="{Binding FlyCamera}" CameraStamp="{Binding CameraStamp}"
+                             GlFailed="{Binding Options.GlFailed}" GlStatus="{Binding Options.GlStatus}" />
+                <v:OrbitSurface IsVisible="{Binding Options.UseOpenGl}" Margin="12"
                                Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
-                               FlyMode="{Binding FlyMode}" Fly="{Binding FlyCamera}" CameraStamp="{Binding CameraStamp}" />
+                               FlyMode="{Binding Options.FlyMode}" Fly="{Binding FlyCamera}" CameraStamp="{Binding CameraStamp}" />
               </Grid>
               <GridSplitter Grid.Row="1" Height="4" ResizeDirection="Rows" HorizontalAlignment="Stretch"
                             Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
               <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="12,8" Spacing="4">
-                  <StackPanel Orientation="Horizontal" Spacing="16">
-                    <CheckBox Content="Solid" IsChecked="{Binding Solid}" />
-                    <CheckBox Content="Edges" IsChecked="{Binding Edges}" />
-                    <CheckBox Content="Textures" IsChecked="{Binding Textured}" IsEnabled="{Binding HasTextures}" />
-                    <CheckBox Content="Cull back faces" IsChecked="{Binding CullBackfaces}" />
-                    <CheckBox Content="Show undrawn (handlers 0x11, 0x1A, 0x1C)" IsChecked="{Binding ShowUndrawn}" />
-                  </StackPanel>
-                  <StackPanel Orientation="Horizontal" Spacing="12">
-                    <CheckBox Content="OpenGL" IsChecked="{Binding UseOpenGl}" IsEnabled="{Binding !GlFailed}" />
-                    <CheckBox Content="Fly camera" IsChecked="{Binding FlyMode}" IsEnabled="{Binding UseOpenGl}" />
-                    <TextBlock Text="{Binding GlStatus}" VerticalAlignment="Center" Opacity="0.6" TextWrapping="Wrap" />
-                  </StackPanel>
-                  <TextBlock IsVisible="{Binding FlyMode}" Opacity="0.6" TextWrapping="Wrap"
-                             Text="Fly camera: click the view first. W A S D or arrows move, Q / E (or Page Down / Up) go down / up, Shift is four times faster, left drag looks around, the wheel moves forward / back." />
+                  <TextBlock Text="{Binding Options.GlStatus}" IsVisible="{Binding Options.UseOpenGl}" Opacity="0.6" TextWrapping="Wrap" />
+                  <TextBlock IsVisible="{Binding Options.FlyActive}" Opacity="0.6" TextWrapping="Wrap"
+                             Text="Fly camera (View menu): click the view first. W A S D or arrows move, Q / E (or Page Down / Up) go down / up, Shift is four times faster, left drag looks around, the wheel moves forward / back." />
                   <Grid ColumnDefinitions="90,*">
                     <TextBlock Text="Height clip" VerticalAlignment="Center" />
                     <Slider Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding ClipHeight}" />
@@ -603,6 +581,16 @@
         <MenuItem Header="_Close" InputGesture="Ctrl+W" Command="{Binding CloseImageCommand}" />
         <Separator />
         <MenuItem Header="E_xit" Command="{Binding ExitCommand}" />
+      </MenuItem>
+      <MenuItem Header="_View">
+        <MenuItem Header="_OpenGL" ToggleType="CheckBox" IsChecked="{Binding ViewOptions.UseOpenGl, Mode=TwoWay}" IsEnabled="{Binding ViewOptions.GlAvailable}" />
+        <MenuItem Header="_Fly camera (WASD)" ToggleType="CheckBox" IsChecked="{Binding ViewOptions.FlyMode, Mode=TwoWay}" IsEnabled="{Binding ViewOptions.UseOpenGl}" />
+        <Separator />
+        <MenuItem Header="_Solid" ToggleType="CheckBox" IsChecked="{Binding ViewOptions.Solid, Mode=TwoWay}" />
+        <MenuItem Header="_Edges" ToggleType="CheckBox" IsChecked="{Binding ViewOptions.Edges, Mode=TwoWay}" />
+        <MenuItem Header="_Textures" ToggleType="CheckBox" IsChecked="{Binding ViewOptions.Textured, Mode=TwoWay}" />
+        <MenuItem Header="_Cull back faces" ToggleType="CheckBox" IsChecked="{Binding ViewOptions.CullBackfaces, Mode=TwoWay}" />
+        <MenuItem Header="Show _undrawn (handlers 0x11, 0x1A, 0x1C)" ToggleType="CheckBox" IsChecked="{Binding ViewOptions.ShowUndrawn, Mode=TwoWay}" />
       </MenuItem>
       <MenuItem Header="_About" Command="{Binding ShowAboutCommand}" />
     </Menu>

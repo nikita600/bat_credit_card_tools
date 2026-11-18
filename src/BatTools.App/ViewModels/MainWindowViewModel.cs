@@ -35,6 +35,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public MainWindowViewModel(IWindowServices window) => _window = window;
 
+    /// <summary>The display settings of the 3D viewers (View menu); every model and map viewer reads these.</summary>
+    public ViewOptions ViewOptions { get; } = new();
+
     /// <summary>Files tab: the disc as it is laid out.</summary>
     public ObservableCollection<TreeNodeViewModel> Roots { get; } = [];
 
@@ -206,7 +209,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Picks the viewer for a node by its content; the hex dump is the fallback.</summary>
-    private static ViewerViewModel CreateViewer(TreeNodeViewModel node, ReadOnlyMemory<byte> bytes, ModelTextureSet? modelTextures = null, MapTextureSet? mapTextures = null)
+    private ViewerViewModel CreateViewer(TreeNodeViewModel node, ReadOnlyMemory<byte> bytes, ModelTextureSet? modelTextures = null, MapTextureSet? mapTextures = null)
     {
         if (node.Kind is NodeKind.File or NodeKind.McdSubFile or NodeKind.IffForm && TexturePageSet.IsTextureForm(bytes.Span))
         {
@@ -257,7 +260,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             try
             {
-                return new ModelViewerViewModel(node, ModelForm.Read(bytes.Span), bytes.Length, modelTextures);
+                return new ModelViewerViewModel(node, ModelForm.Read(bytes.Span), bytes.Length, ViewOptions, modelTextures);
             }
             catch (InvalidDataException exception)
             {
@@ -290,7 +293,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             try
             {
-                return new MapViewerViewModel(node, MapPiece.Read(bytes.Span), bytes.Length, mapTextures);
+                return new MapViewerViewModel(node, MapPiece.Read(bytes.Span), bytes.Length, ViewOptions, mapTextures);
             }
             catch (InvalidDataException exception)
             {
