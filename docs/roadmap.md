@@ -61,7 +61,11 @@ earlier steps.
 - [ ] Whole district view: place the pieces by the `CMAP` world grid (interiors and exteriors), light colours and `TINT`.
 - [ ] Cell overlay: camera mode, zone, collision kind, floor / ceiling heights, script trigger zone.
 - [ ] Markers for enemies, pickups, 3D objects, lights, lifts, path nodes and fixed camera views; camera fly-through.
-- [ ] Map script disassembler (130 opcodes), enemy type (`NMES`) table view, texture animation and light records.
+- [x] Map script disassembler (`MapScriptDisassembler`, `MapPiece.ScriptTable`; Assets > Map pieces, tab Scripts): the debug texts of the game with
+  the arguments filled in, compare operators, loop nesting, `goto line` targets marked; the opt-in disc test walks all 683 script sections to the
+  light records. Not yet: cross references between scripts (`Start event`), the texture animation loops as `Anim(n)`, script editing.
+- [x] Enemy type (`NMES`) table view.
+- [ ] Texture animation and light records.
 
 ## M6: smaller viewers
 - [ ] Demo player (pad bit display), save slot inspector, memory card checksum validator.

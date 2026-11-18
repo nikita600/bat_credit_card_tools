@@ -41,6 +41,9 @@ public sealed partial class MapViewerViewModel : ViewerViewModel, IDisposable
         HasTextures = Sources.Any(s => s.Pages.Any(p => p is { Count: > 0 }));
         _selectedSource = Sources.FirstOrDefault();
         _image = Render();
+        _selectedScript = Scripts.FirstOrDefault();
+        _scriptListing = "";
+        OnSelectedScriptChanged(_selectedScript);
         (_fit, _minHeight, _maxHeight) = FrameOf(map.MeshVertices);
         Render3D();
     }
@@ -225,6 +228,54 @@ public sealed partial class MapViewerViewModel : ViewerViewModel, IDisposable
     public string Title { get; }
     public string Summary { get; }
     public string Details { get; }
+
+    /// <summary>One row of the script list.</summary>
+    public sealed record ScriptItem(MapScript Script)
+    {
+        public string Title => $"Script {Script.Index}";
+        public string Detail => Script.Commands.Count == 0 ? "empty" : $"{Script.Commands.Count} cmd";
+    }
+
+    private IReadOnlyList<ScriptItem>? _allScripts;
+
+    private IReadOnlyList<ScriptItem> AllScripts => _allScripts ??= _map.ScriptTable.Select(s => new ScriptItem(s)).ToList();
+
+    public string ScriptSummary => $"{_map.ScriptTable.Count} scripts, {_map.ScriptTable.Sum(s => s.Commands.Count)} commands, " +
+                                   $"{_map.ScriptTable.Count(s => s.Commands.Count > 0)} not empty";
+
+    /// <summary>The scripts shown in the list (empty ones can be hidden).</summary>
+    public IReadOnlyList<ScriptItem> Scripts => HideEmptyScripts ? AllScripts.Where(s => s.Script.Commands.Count > 0).ToList() : AllScripts;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Scripts))]
+    private bool _hideEmptyScripts = true;
+
+    [ObservableProperty]
+    private ScriptItem? _selectedScript;
+
+    [ObservableProperty]
+    private string _scriptListing = "";
+
+    partial void OnHideEmptyScriptsChanged(bool value)
+    {
+        if (SelectedScript is not null && !Scripts.Contains(SelectedScript))
+            SelectedScript = Scripts.FirstOrDefault();
+    }
+
+    partial void OnSelectedScriptChanged(ScriptItem? value)
+    {
+        if (value is null)
+        {
+            ScriptListing = "";
+            return;
+        }
+        var text = new StringBuilder();
+        text.AppendLine($"Script {value.Script.Index}: {value.Script.Commands.Count} commands");
+        text.AppendLine("'>' marks a line that a goto line jumps to; line numbers count from 0.");
+        text.AppendLine();
+        text.Append(MapScriptDisassembler.ListingText(value.Script));
+        ScriptListing = text.ToString();
+    }
 
     public static IReadOnlyList<string> Modes { get; } =
         ["Kind (byte 3)", "Floor height", "Ceiling height", "Camera mode", "Zone (byte 1)", "Script zone (byte 7)", "Byte 6"];

@@ -561,6 +561,27 @@
               </ScrollViewer>
             </DockPanel>
           </TabItem>
+          <TabItem Header="Scripts">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="12,8">
+                <CheckBox Content="Hide empty scripts" IsChecked="{Binding HideEmptyScripts}" />
+                <TextBlock Text="{Binding ScriptSummary}" Opacity="0.7" VerticalAlignment="Center" />
+              </StackPanel>
+              <ListBox DockPanel.Dock="Left" ItemsSource="{Binding Scripts}" SelectedItem="{Binding SelectedScript}" Width="190" Margin="12,0,0,12">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:MapViewerViewModel+ScriptItem">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <TextBlock Text="{Binding Title}" Classes="mono" />
+                      <TextBlock Text="{Binding Detail}" Classes="mono" Opacity="0.6" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                <SelectableTextBlock Text="{Binding ScriptListing}" Classes="mono" Margin="12,0,12,12" />
+              </ScrollViewer>
+            </DockPanel>
+          </TabItem>
         </TabControl>
       </DockPanel>
     </DataTemplate>

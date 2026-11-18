@@ -65,7 +65,8 @@ public sealed class MapPiece
     private readonly int _chunkStart;
 
     private MapPiece(byte[] source, int chunkStart, int chunkSize, IReadOnlyList<MapCell> cells,
-        IReadOnlyList<ModelVertex> meshVertices, IReadOnlyList<ModelPrimitive> meshPrimitives, IReadOnlyList<ushort> animationUv)
+        IReadOnlyList<ModelVertex> meshVertices, IReadOnlyList<ModelPrimitive> meshPrimitives, IReadOnlyList<ushort> animationUv,
+        IReadOnlyList<MapScript> scriptTable)
     {
         _source = source;
         _chunkStart = chunkStart;
@@ -74,7 +75,11 @@ public sealed class MapPiece
         MeshVertices = meshVertices;
         MeshPrimitives = meshPrimitives;
         AnimationUv = animationUv;
+        ScriptTable = scriptTable;
     }
+
+    /// <summary>The scripts of the script section (<c>H+0x38</c>, body relative), in file order; <see cref="Scripts"/> of them.</summary>
+    public IReadOnlyList<MapScript> ScriptTable { get; }
 
     /// <summary>
     /// The vertices in the layout of a model: the pairs at <c>H+0x04</c> are <c>(x, y)</c> (y is the vertical axis, 0..~9000) and the
@@ -136,6 +141,12 @@ public sealed class MapPiece
     public int Scripts => U16(0x66);
     public int ColourQuads => U16(0x68);
 
+    /// <summary>Body relative offset of the script section (<c>H+0x38</c>).</summary>
+    public long ScriptsOffset => U32(0x38);
+
+    /// <summary>Body relative offset of the light records (<c>H+0x3C</c>), where the script section ends.</summary>
+    public long LightsOffset => U32(0x3C);
+
     /// <summary>Length of the body copied by the loader.</summary>
     public long BodyLength => U32(0x48);
 
@@ -172,11 +183,12 @@ public sealed class MapPiece
         var vertices = ReadVertices(payload);
         var primitives = ReadPrimitives(payload);
         var animationUv = ReadAnimationUv(payload);
+        var scriptTable = ReadScripts(payload);
 
         var cells = new MapCell[GridSide * GridSide];
         for (var i = 0; i < cells.Length; i++)
             cells[i] = new MapCell(payload.Slice((int)cellsOffset + i * MapCell.Size, MapCell.Size).ToArray());
-        return new MapPiece(data.ToArray(), chunk.DataOffset, chunk.Size, cells, vertices, primitives, animationUv);
+        return new MapPiece(data.ToArray(), chunk.DataOffset, chunk.Size, cells, vertices, primitives, animationUv, scriptTable);
     }
 
     private static ModelVertex[] ReadVertices(ReadOnlySpan<byte> payload)
@@ -229,6 +241,34 @@ public sealed class MapPiece
         var result = new ushort[count];
         for (var i = 0; i < count; i++)
             result[i] = BinaryPrimitives.ReadUInt16LittleEndian(payload[(int)(at + i * (long)recordSize + 6)..]);
+        return result;
+    }
+
+    private static MapScript[] ReadScripts(ReadOnlySpan<byte> payload)
+    {
+        var count = BinaryPrimitives.ReadUInt16LittleEndian(payload[0x66..]);
+        if (count == 0)
+            return [];
+        var at = HeaderSize + (long)BinaryPrimitives.ReadUInt32LittleEndian(payload[0x38..]); // offset relative to the body
+        var result = new MapScript[count];
+        for (var i = 0; i < count; i++)
+        {
+            if (at + 4 > payload.Length)
+                throw new InvalidDataException($"MAP0: script {i} header at H+0x{at:X} runs past the chunk ({payload.Length} bytes).");
+            var n = BinaryPrimitives.ReadUInt16LittleEndian(payload[(int)at..]);
+            var reserved = BinaryPrimitives.ReadUInt16LittleEndian(payload[(int)(at + 2)..]);
+            at += 4;
+            if (at + n * 4L > payload.Length)
+                throw new InvalidDataException($"MAP0: script {i} with {n} commands at H+0x{at:X} runs past the chunk ({payload.Length} bytes).");
+            var commands = new ScriptCommand[n];
+            for (var k = 0; k < n; k++)
+            {
+                var r = payload.Slice((int)at + k * 4, 4);
+                commands[k] = new ScriptCommand(r[0], r[1], r[2], r[3]);
+            }
+            at += n * 4L;
+            result[i] = new MapScript(i, reserved, commands);
+        }
         return result;
     }
 
