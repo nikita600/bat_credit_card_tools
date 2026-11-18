@@ -23,8 +23,11 @@ public sealed partial class MapViewerViewModel : ViewerViewModel
     private readonly IReadOnlyList<ModelPrimitive> _primitives;
     private readonly Dictionary<MapTextureSource, ModelTextures> _renderTextures = [];
 
+    private readonly FrameRenderer _frames;
+
     public MapViewerViewModel(TreeNodeViewModel node, MapPiece map, int fileSize, MapTextureSet? textures = null)
     {
+        _frames = new FrameRenderer(ImageWidth, ImageHeight, image => Image3D = image);
         _map = map;
         _textures = textures;
         _primitives = map.ResolvedPrimitives(textures?.HandlerFlags);
@@ -38,7 +41,7 @@ public sealed partial class MapViewerViewModel : ViewerViewModel
         _textured = HasTextures;
         _image = Render();
         (_fit, _minHeight, _maxHeight) = FrameOf(map.MeshVertices);
-        _image3D = Render3D();
+        Render3D();
     }
 
     private readonly ModelVertex[] _fit;
@@ -109,25 +112,29 @@ public sealed partial class MapViewerViewModel : ViewerViewModel
     [ObservableProperty]
     private double _clipHeight = 1;
 
-    partial void OnClipHeightChanged(double value) => Image3D = Render3D();
-    partial void OnSelectedSourceChanged(MapTextureSource? value) => Image3D = Render3D();
-    partial void OnYawChanged(double value) => Image3D = Render3D();
-    partial void OnPitchChanged(double value) => Image3D = Render3D();
-    partial void OnZoomFactorChanged(double value) => Image3D = Render3D();
-    partial void OnPanXChanged(double value) => Image3D = Render3D();
-    partial void OnPanYChanged(double value) => Image3D = Render3D();
-    partial void OnSolidChanged(bool value) => Image3D = Render3D();
-    partial void OnEdgesChanged(bool value) => Image3D = Render3D();
-    partial void OnTexturedChanged(bool value) => Image3D = Render3D();
-    partial void OnCullBackfacesChanged(bool value) => Image3D = Render3D();
-    partial void OnShowUndrawnChanged(bool value) => Image3D = Render3D();
+    partial void OnClipHeightChanged(double value) => Render3D();
+    partial void OnSelectedSourceChanged(MapTextureSource? value) => Render3D();
+    partial void OnYawChanged(double value) => Render3D();
+    partial void OnPitchChanged(double value) => Render3D();
+    partial void OnZoomFactorChanged(double value) => Render3D();
+    partial void OnPanXChanged(double value) => Render3D();
+    partial void OnPanYChanged(double value) => Render3D();
+    partial void OnSolidChanged(bool value) => Render3D();
+    partial void OnEdgesChanged(bool value) => Render3D();
+    partial void OnTexturedChanged(bool value) => Render3D();
+    partial void OnCullBackfacesChanged(bool value) => Render3D();
+    partial void OnShowUndrawnChanged(bool value) => Render3D();
 
-    private PixelImage Render3D()
+    /// <summary>Asks the worker for a new 3D picture with the current settings (the newest request wins; see <see cref="FrameRenderer"/>).</summary>
+    private void Render3D()
     {
         var settings = new ModelViewSettings((float)Yaw, (float)Pitch, (float)ZoomFactor, Solid, Edges || !Solid, CullBackfaces, ShowUndrawn, Textured,
             (float)PanX, (float)PanY, ClipHeight >= 0.999 ? null : _minHeight + (float)ClipHeight * (_maxHeight - _minHeight));
-        return new PixelImage(ImageWidth, ImageHeight,
-            ModelRasterizer.Render(_map.MeshVertices, _primitives, settings, ImageWidth, ImageHeight, TexturesOf(SelectedSource), new ModelOverlay(Fit: _fit)));
+        var textures = TexturesOf(SelectedSource);
+        var overlay = new ModelOverlay(Fit: _fit);
+        var vertices = _map.MeshVertices;
+        var primitives = _primitives;
+        _frames.Request((buffers, pixels) => ModelRasterizer.Render(vertices, primitives, settings, ImageWidth, ImageHeight, textures, overlay, buffers, pixels));
     }
 
     /// <summary>The render-side textures of a source: uv table 0..5 = texture key 0..5 of the piece; the uv flags come from the EXE (null = 0).</summary>

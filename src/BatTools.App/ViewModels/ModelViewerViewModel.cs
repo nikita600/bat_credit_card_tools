@@ -46,12 +46,14 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
     private readonly Dictionary<char, ModelTextures> _renderTextures = [];
     private readonly Dictionary<ModelMesh, uint[]> _weightColours = [];
     private readonly Dictionary<(ModelMesh, ModelAnimation, bool), ModelVertex[]> _fits = [];
+    private readonly FrameRenderer _frames;
     private ModelSkeleton? _skeleton;
     private ModelSkin? _skin;
     private bool _updating;
 
     public ModelViewerViewModel(TreeNodeViewModel node, ModelForm form, int formSize, ModelTextureSet? textures = null)
     {
+        _frames = new FrameRenderer(ImageWidth, ImageHeight, image => Image = image);
         _form = form;
         _textures = textures;
         _sine = textures?.Sine ?? SineTable.Computed;
@@ -346,7 +348,12 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
         IsPlaying = false;
     }
 
-    public void Dispose() => StopPlayback();
+    public void Dispose()
+    {
+        StopPlayback();
+        _frames.Stop();
+    }
+
     partial void OnYawChanged(double value) => Render();
     partial void OnPitchChanged(double value) => Render();
     partial void OnZoomFactorChanged(double value) => Render();
@@ -378,9 +385,11 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
             return;
         }
 
+        // Pose, settings and textures are taken here, on the UI thread; only the rasteriser runs on the worker (the newest request wins).
         var overlay = BuildOverlay(mesh, out var poseNote);
         var settings = new ModelViewSettings((float)Yaw, (float)Pitch, (float)ZoomFactor, Solid, Edges || !Solid, CullBackfaces, ShowUndrawn, Textured, (float)PanX, (float)PanY);
-        Image = new PixelImage(ImageWidth, ImageHeight, ModelRasterizer.Render(mesh, settings, ImageWidth, ImageHeight, TexturesOf(mesh), overlay));
+        var textures = TexturesOf(mesh);
+        _frames.Request((buffers, pixels) => ModelRasterizer.Render(mesh, settings, ImageWidth, ImageHeight, textures, overlay, buffers, pixels));
         Details = Describe(mesh) + poseNote;
     }
 

@@ -139,10 +139,7 @@ public sealed class PixelImageView : Control
     {
         base.OnPropertyChanged(change);
         if (change.Property == ImageProperty)
-        {
-            _bitmap?.Dispose();
-            _bitmap = Image is { } image ? CreateBitmap(image) : null;
-        }
+            UpdateBitmap();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -155,8 +152,8 @@ public sealed class PixelImageView : Control
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        if (_bitmap is null && Image is { } image)
-            _bitmap = CreateBitmap(image);
+        if (_bitmap is null)
+            UpdateBitmap();
     }
 
     protected override Size MeasureOverride(Size availableSize) =>
@@ -188,18 +185,39 @@ public sealed class PixelImageView : Control
     private static Rect ToScreen(OverlayRect r, int scale, double inset) =>
         new(r.X * scale + inset, r.Y * scale + inset, Math.Max(0, r.Width * scale - 2 * inset), Math.Max(0, r.Height * scale - 2 * inset));
 
-    private static WriteableBitmap CreateBitmap(PixelImage image)
+    /// <summary>
+    /// Shows the current <see cref="Image"/>: the bitmap is kept and overwritten while the size stays the same (a viewer that redraws
+    /// 60 times a second must not create a native bitmap each time); a new one is made only when the size changes.
+    /// </summary>
+    private void UpdateBitmap()
     {
-        var bitmap = new WriteableBitmap(new PixelSize(image.Width, image.Height), new Vector(96, 96),
-            PixelFormat.Bgra8888, AlphaFormat.Unpremul);
-        using var buffer = bitmap.Lock();
-        var row = new byte[image.Width * 4];
-        for (var y = 0; y < image.Height; y++)
+        if (Image is not { } image)
         {
-            // 0xAARRGGBB read as little-endian bytes is B, G, R, A.
-            MemoryMarshal.AsBytes(image.Pixels.AsSpan(y * image.Width, image.Width)).CopyTo(row);
-            Marshal.Copy(row, 0, buffer.Address + y * buffer.RowBytes, row.Length);
+            _bitmap?.Dispose();
+            _bitmap = null;
+            return;
         }
-        return bitmap;
+        if (_bitmap is null || _bitmap.PixelSize.Width != image.Width || _bitmap.PixelSize.Height != image.Height)
+        {
+            _bitmap?.Dispose();
+            _bitmap = new WriteableBitmap(new PixelSize(image.Width, image.Height), new Vector(96, 96),
+                PixelFormat.Bgra8888, AlphaFormat.Unpremul);
+        }
+        CopyPixels(_bitmap, image);
+    }
+
+    private static void CopyPixels(WriteableBitmap bitmap, PixelImage image)
+    {
+        using var buffer = bitmap.Lock();
+        // 0xAARRGGBB read as little-endian bytes is B, G, R, A. A uint[] may be viewed as int[] (the runtime allows this cast), so
+        // Marshal.Copy can write straight into the bitmap without an intermediate byte array.
+        var pixels = (int[])(object)image.Pixels;
+        if (buffer.RowBytes == image.Width * 4)
+        {
+            Marshal.Copy(pixels, 0, buffer.Address, image.Width * image.Height);
+            return;
+        }
+        for (var y = 0; y < image.Height; y++)
+            Marshal.Copy(pixels, y * image.Width, buffer.Address + y * buffer.RowBytes, image.Width);
     }
 }

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using BatTools.Formats.Models;
 
 namespace BatTools.Rendering;
@@ -48,6 +49,22 @@ public sealed record ModelOverlay(
     IReadOnlyList<ModelVertex>? Fit = null);
 
 /// <summary>
+/// Scratch memory of <see cref="ModelRasterizer"/> kept between frames (depth buffer, projected vertices, triangle list), so drawing a
+/// frame does not allocate. One instance serves one frame at a time.
+/// </summary>
+public sealed class RasterBuffers
+{
+    private float[] _depth = [];
+    private ModelRasterizer.Vec[] _projected = [];
+
+    internal List<ModelRasterizer.Triangle> Triangles { get; } = [];
+
+    internal float[] DepthFor(int pixels) => _depth.Length >= pixels ? _depth : _depth = new float[pixels];
+
+    internal ModelRasterizer.Vec[] ProjectedFor(int vertices) => _projected.Length >= vertices ? _projected : _projected = new ModelRasterizer.Vec[vertices];
+}
+
+/// <summary>
 /// Software renderer for the geometry of a model: orthographic, z-buffered, flat shading from one light; textured through <see cref="ModelTextures"/> when given.
 /// The model is in game units (y down, as on the PS1 screen); the conversion to float happens here, as the architecture
 /// notes require. Output is <c>0xAARRGGBB</c>, row-major.
@@ -58,20 +75,33 @@ public static class ModelRasterizer
     private const uint EdgeColour = 0xFF00E0FF;
 
     public static uint[] Render(
-        ModelMesh mesh, ModelViewSettings settings, int width, int height, ModelTextures? textures = null, ModelOverlay? overlay = null) =>
-        Render(mesh.Vertices, mesh.Primitives, settings, width, height, textures, overlay);
+        ModelMesh mesh, ModelViewSettings settings, int width, int height, ModelTextures? textures = null, ModelOverlay? overlay = null,
+        RasterBuffers? buffers = null, uint[]? target = null) =>
+        Render(mesh.Vertices, mesh.Primitives, settings, width, height, textures, overlay, buffers, target);
 
-    /// <summary>The same for any list of vertices and render commands, e.g. the geometry of a map piece.</summary>
+    /// <summary>Rows per parallel work item; below <see cref="ParallelTriangles"/> triangles the frame is drawn on the calling thread.</summary>
+    private const int BandRows = 32;
+    private const int ParallelTriangles = 48;
+
+    /// <summary>
+    /// The same for any list of vertices and render commands, e.g. the geometry of a map piece. <paramref name="buffers"/> keeps the
+    /// scratch memory (depth, projected vertices, triangle list) between frames, and <paramref name="target"/> (at least
+    /// <c>width * height</c> pixels) receives the picture instead of a new array; both make a frame free of allocations.
+    /// </summary>
     public static uint[] Render(
         IReadOnlyList<ModelVertex> meshVertices, IReadOnlyList<ModelPrimitive> primitives, ModelViewSettings settings, int width, int height,
-        ModelTextures? textures = null, ModelOverlay? overlay = null)
+        ModelTextures? textures = null, ModelOverlay? overlay = null, RasterBuffers? buffers = null, uint[]? target = null)
     {
         var vertices = overlay?.Vertices is { } posed && posed.Count == meshVertices.Count ? posed : meshVertices;
         var colours = overlay?.VertexColours is { } vc && vc.Count == vertices.Count ? vc : null;
-        var pixels = new uint[width * height];
-        Array.Fill(pixels, Background);
+        var pixels = target is { } given && given.Length >= width * height ? given : new uint[Math.Max(0, width * height)];
+        buffers ??= new RasterBuffers();
         if (vertices.Count == 0 || width < 2 || height < 2)
+        {
+            if (width > 0 && height > 0)
+                Array.Fill(pixels, Background, 0, width * height);
             return pixels;
+        }
 
         // Centre and radius of the frame points, so every model fills the image.
         float minX = float.MaxValue, minY = float.MaxValue, minZ = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue, maxZ = float.MinValue;
@@ -102,8 +132,9 @@ public static class ModelRasterizer
             return new Vec(width / 2f + settings.PanX + x1 * scale, height / 2f + settings.PanY + y2 * scale, z2 * scale);
         }
 
-        var projected = new Vec[vertices.Count];
-        for (var i = 0; i < projected.Length; i++)
+        var vertexCount = vertices.Count;
+        var projected = buffers.ProjectedFor(vertexCount);
+        for (var i = 0; i < vertexCount; i++)
         {
             var v = vertices[i];
             projected[i] = Project(v.X, v.Y, v.Z);
@@ -114,23 +145,26 @@ public static class ModelRasterizer
             }
         }
 
-        var depth = new float[width * height];
-        Array.Fill(depth, float.PositiveInfinity);
+        var depth = buffers.DepthFor(width * height);
         Span<Vec> poly = stackalloc Vec[4];
 
         bool[]? high = null;
         if (settings.ClipAbove is { } clip)
         {
-            high = new bool[vertices.Count];
+            high = new bool[vertexCount];
             for (var i = 0; i < high.Length; i++)
                 high[i] = vertices[i].Y > clip;
         }
 
+        // Pass 1 (serial, cheap): cull, shade and set up every triangle. Pass 2 (parallel): bands of rows are cleared and filled with
+        // the triangles in their original order, so the picture is the same as a serial draw.
+        var triangles = buffers.Triangles;
+        triangles.Clear();
         if (settings.Solid)
         {
             foreach (var primitive in primitives)
             {
-                if (!TryGather(primitive, projected, settings.ShowUndrawn, poly, out var count) || IsClipped(primitive, count, high))
+                if (!TryGather(primitive, projected, vertexCount, settings.ShowUndrawn, poly, out var count) || IsClipped(primitive, count, high))
                     continue;
                 var sprite = settings.Textured && colours is null ? AssignUv(primitive, count, textures, poly) : null;
                 for (var t = 1; t + 1 < count; t++)
@@ -144,10 +178,27 @@ public static class ModelRasterizer
                     var facing = Facing(a, b, c);
                     if (settings.CullBackfaces && facing > 0)
                         continue;
-                    FillTriangle(pixels, depth, width, height, a, b, c, Shade(a, b, c, facing), sprite, colours is not null);
+                    if (Triangle.TrySetup(a, b, c, Shade(a, b, c, facing), sprite, colours is not null, width, height, out var triangle))
+                        triangles.Add(triangle);
                 }
             }
         }
+
+        var bands = (height + BandRows - 1) / BandRows;
+        void DrawBand(int band)
+        {
+            int yLo = band * BandRows, yHi = Math.Min(height, yLo + BandRows);
+            pixels.AsSpan(yLo * width, (yHi - yLo) * width).Fill(Background);
+            depth.AsSpan(yLo * width, (yHi - yLo) * width).Fill(float.PositiveInfinity);
+            foreach (ref readonly var triangle in CollectionsMarshal.AsSpan(triangles))
+                if (triangle.MaxY >= yLo && triangle.MinY < yHi)
+                    triangle.Fill(pixels, depth, width, yLo, yHi);
+        }
+        if (triangles.Count >= ParallelTriangles && bands > 1 && Environment.ProcessorCount > 1)
+            Parallel.For(0, bands, DrawBand);
+        else
+            for (var band = 0; band < bands; band++)
+                DrawBand(band);
 
         if (settings.Edges)
         {
@@ -155,7 +206,7 @@ public static class ModelRasterizer
             var bias = settings.Solid ? 0.01f * radius * scale : float.PositiveInfinity;
             foreach (var primitive in primitives)
             {
-                if (!TryGather(primitive, projected, settings.ShowUndrawn, poly, out var count) || IsClipped(primitive, count, high))
+                if (!TryGather(primitive, projected, vertexCount, settings.ShowUndrawn, poly, out var count) || IsClipped(primitive, count, high))
                     continue;
                 if (settings.CullBackfaces && Facing(poly[0], poly[1], poly[2]) > 0)
                     continue;
@@ -202,10 +253,10 @@ public static class ModelRasterizer
         }
     }
 
-    private readonly record struct Vec(float X, float Y, float Z, float U = 0, float V = 0, float R = 0, float G = 0, float B = 0);
+    internal readonly record struct Vec(float X, float Y, float Z, float U = 0, float V = 0, float R = 0, float G = 0, float B = 0);
 
     /// <summary>Collects the screen vertices of a primitive in outline order (<c>v0, v1, v2[, v3]</c>); false for anything not drawn.</summary>
-    private static bool TryGather(ModelPrimitive p, Vec[] projected, bool showUndrawn, Span<Vec> poly, out int count)
+    private static bool TryGather(ModelPrimitive p, Vec[] projected, int vertexCount, bool showUndrawn, Span<Vec> poly, out int count)
     {
         count = 0;
         var shape = p.Shape;
@@ -219,7 +270,7 @@ public static class ModelRasterizer
         Span<int> index = [p.V0, p.V1, p.V2, p.Vertex3];
         for (var i = 0; i < count; i++)
         {
-            if (index[i] >= projected.Length)
+            if ((uint)index[i] >= (uint)vertexCount)
                 return false; // Bad index: skip the primitive instead of failing the whole view.
             poly[i] = projected[index[i]];
         }
@@ -277,56 +328,129 @@ public static class ModelRasterizer
         return 0.3f + 0.7f * Math.Clamp(dot, 0, 1);
     }
 
-    private static void FillTriangle(uint[] pixels, float[] depth, int width, int height, Vec a, Vec b, Vec c, float level, SpriteTexture? sprite, bool vertexColours)
+    /// <summary>
+    /// A screen triangle prepared for filling: the three edge functions (relative to vertex a) are linear in x and y, so a row is walked
+    /// with additions only, and the span of a row is found by solving the edges for x instead of testing every pixel of the bounding box.
+    /// </summary>
+    internal struct Triangle
     {
-        var minX = Math.Max(0, (int)MathF.Floor(Math.Min(a.X, Math.Min(b.X, c.X))));
-        var maxX = Math.Min(width - 1, (int)MathF.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X))));
-        var minY = Math.Max(0, (int)MathF.Floor(Math.Min(a.Y, Math.Min(b.Y, c.Y))));
-        var maxY = Math.Min(height - 1, (int)MathF.Ceiling(Math.Max(a.Y, Math.Max(b.Y, c.Y))));
-        var area = (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
-        for (var y = minY; y <= maxY; y++)
-        for (var x = minX; x <= maxX; x++)
+        public Vec A, B, C;
+        public int MinX, MaxX, MinY, MaxY;
+        public float OriginX, OriginY, Area, InverseArea;
+        public float A0, B0, A1, B1, A2, B2;
+        public float Light;
+        public uint Flat;
+        public SpriteTexture? Sprite;
+        public bool VertexColours;
+
+        public static bool TrySetup(Vec a, Vec b, Vec c, float level, SpriteTexture? sprite, bool vertexColours, int width, int height, out Triangle t)
         {
-            float px = x + 0.5f, py = y + 0.5f;
-            var w0 = ((b.X - px) * (c.Y - py) - (b.Y - py) * (c.X - px)) / area;
-            var w1 = ((c.X - px) * (a.Y - py) - (c.Y - py) * (a.X - px)) / area;
-            var w2 = 1 - w0 - w1;
-            if (w0 < 0 || w1 < 0 || w2 < 0)
-                continue;
-            var z = w0 * a.Z + w1 * b.Z + w2 * c.Z;
-            var i = y * width + x;
-            if (z >= depth[i])
-                continue;
-            uint colour;
-            if (vertexColours)
+            t = default;
+            t.MinX = Math.Max(0, (int)MathF.Floor(Math.Min(a.X, Math.Min(b.X, c.X))));
+            t.MaxX = Math.Min(width - 1, (int)MathF.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X))));
+            t.MinY = Math.Max(0, (int)MathF.Floor(Math.Min(a.Y, Math.Min(b.Y, c.Y))));
+            t.MaxY = Math.Min(height - 1, (int)MathF.Ceiling(Math.Max(a.Y, Math.Max(b.Y, c.Y))));
+            if (t.MinX > t.MaxX || t.MinY > t.MaxY)
+                return false;
+
+            float bx = b.X - a.X, by = b.Y - a.Y, cx = c.X - a.X, cy = c.Y - a.Y;
+            var area = bx * cy - by * cx;
+            // Normalised so that "inside" is "all three edge values >= 0" for either winding.
+            var sign = area < 0 ? -1f : 1f;
+            t.A = a; t.B = b; t.C = c;
+            t.OriginX = a.X; t.OriginY = a.Y;
+            t.Area = area * sign;
+            t.InverseArea = 1 / t.Area;
+            t.A0 = (by - cy) * sign; t.B0 = (cx - bx) * sign;
+            t.A1 = cy * sign; t.B1 = -cx * sign;
+            t.A2 = -by * sign; t.B2 = bx * sign;
+            t.Light = level;
+            t.Sprite = sprite;
+            t.VertexColours = vertexColours;
+            t.Flat = 0xFF000000u | (uint)Math.Clamp((int)(level * 230), 0, 255) * 0x010101u;
+            return true;
+        }
+
+        /// <summary>Narrows <c>[lo, hi]</c> to the x for which <c>a * (x + 0.5 - originX) + k &gt;= 0</c> (at most one pixel too wide; the exact test follows).</summary>
+        private static void Narrow(float a, float k, float originX, ref int lo, ref int hi)
+        {
+            if (a > 0)
             {
-                var factor = 0.45f + 0.55f * level;
-                colour = 0xFF000000u
-                         | (uint)Math.Clamp((int)((w0 * a.R + w1 * b.R + w2 * c.R) * factor), 0, 255) << 16
-                         | (uint)Math.Clamp((int)((w0 * a.G + w1 * b.G + w2 * c.G) * factor), 0, 255) << 8
-                         | (uint)Math.Clamp((int)((w0 * a.B + w1 * b.B + w2 * c.B) * factor), 0, 255);
+                var bound = -k / a + originX - 0.5f;
+                lo = Math.Max(lo, (int)Math.Clamp(MathF.Floor(bound), -1e6f, 1e6f));
             }
-            else if (sprite is null)
+            else if (a < 0)
             {
-                var grey = (uint)Math.Clamp((int)(level * 230), 0, 255);
-                colour = 0xFF000000u | grey * 0x010101u;
+                var bound = -k / a + originX - 0.5f;
+                hi = Math.Min(hi, (int)Math.Clamp(MathF.Ceiling(bound), -1e6f, 1e6f));
             }
-            else
+            else if (k < 0)
             {
-                var u = w0 * a.U + w1 * b.U + w2 * c.U;
-                var v = w0 * a.V + w1 * b.V + w2 * c.V;
-                var texel = sprite.Argb[Math.Clamp((int)(v * sprite.Height), 0, sprite.Height - 1) * sprite.Width +
-                                        Math.Clamp((int)(u * sprite.Width), 0, sprite.Width - 1)];
-                if (texel >> 24 == 0)
-                    continue; // transparent: no pixel, no depth
-                colour = Modulate(texel, 0.6f + 0.4f * level);
+                hi = lo - 1;
             }
-            depth[i] = z;
-            pixels[i] = colour;
+        }
+
+        /// <summary>Draws the rows <c>[yLo, yHi)</c> of the triangle; bands of different rows can be drawn at the same time.</summary>
+        public readonly void Fill(uint[] pixels, float[] depth, int width, int yLo, int yHi)
+        {
+            var rowFrom = Math.Max(MinY, yLo);
+            var rowTo = Math.Min(MaxY, yHi - 1);
+            for (var y = rowFrom; y <= rowTo; y++)
+            {
+                float py = y + 0.5f - OriginY;
+                float k0 = B0 * py + Area, k1 = B1 * py, k2 = B2 * py;
+                int lo = MinX, hi = MaxX;
+                Narrow(A0, k0, OriginX, ref lo, ref hi);
+                Narrow(A1, k1, OriginX, ref lo, ref hi);
+                Narrow(A2, k2, OriginX, ref lo, ref hi);
+                lo = Math.Max(lo, MinX);
+                hi = Math.Min(hi, MaxX);
+                if (lo > hi)
+                    continue;
+
+                var px = lo + 0.5f - OriginX;
+                float n0 = A0 * px + k0, n1 = A1 * px + k1, n2 = A2 * px + k2;
+                var row = y * width;
+                for (var x = lo; x <= hi; x++, n0 += A0, n1 += A1, n2 += A2)
+                {
+                    if (n0 < 0 || n1 < 0 || n2 < 0)
+                        continue;
+                    float w0 = n0 * InverseArea, w1 = n1 * InverseArea, w2 = 1 - w0 - w1;
+                    var z = w0 * A.Z + w1 * B.Z + w2 * C.Z;
+                    var i = row + x;
+                    if (z >= depth[i])
+                        continue;
+                    uint colour;
+                    if (VertexColours)
+                    {
+                        var factor = 0.45f + 0.55f * Light;
+                        colour = 0xFF000000u
+                                 | (uint)Math.Clamp((int)((w0 * A.R + w1 * B.R + w2 * C.R) * factor), 0, 255) << 16
+                                 | (uint)Math.Clamp((int)((w0 * A.G + w1 * B.G + w2 * C.G) * factor), 0, 255) << 8
+                                 | (uint)Math.Clamp((int)((w0 * A.B + w1 * B.B + w2 * C.B) * factor), 0, 255);
+                    }
+                    else if (Sprite is null)
+                    {
+                        colour = Flat;
+                    }
+                    else
+                    {
+                        var u = w0 * A.U + w1 * B.U + w2 * C.U;
+                        var v = w0 * A.V + w1 * B.V + w2 * C.V;
+                        var texel = Sprite.Argb[Math.Clamp((int)(v * Sprite.Height), 0, Sprite.Height - 1) * Sprite.Width +
+                                                Math.Clamp((int)(u * Sprite.Width), 0, Sprite.Width - 1)];
+                        if (texel >> 24 == 0)
+                            continue; // transparent: no pixel, no depth
+                        colour = Modulate(texel, 0.6f + 0.4f * Light);
+                    }
+                    depth[i] = z;
+                    pixels[i] = colour;
+                }
+            }
         }
     }
 
-    private static uint Modulate(uint argb, float factor)
+    internal static uint Modulate(uint argb, float factor)
     {
         uint r = (uint)Math.Min(255, (int)(((argb >> 16) & 0xFF) * factor));
         uint g = (uint)Math.Min(255, (int)(((argb >> 8) & 0xFF) * factor));
