@@ -3,13 +3,13 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BatTools.App.ViewModels;
 
-/// <summary>Viewer for LZNP pictures: loading screens, language banners, <c>WARN</c> / <c>SOON</c>.</summary>
+/// <summary>Viewer for single pictures: LZNP loading screens, language banners, <c>WARN</c> / <c>SOON</c>, Batcomputer maps.</summary>
 public sealed partial class PictureViewerViewModel : ViewerViewModel
 {
-    public PictureViewerViewModel(TreeNodeViewModel node, DecodedPicture picture, int packedSize)
+    public PictureViewerViewModel(TreeNodeViewModel node, DecodedPicture picture, int packedSize, string? summary = null)
     {
         Title = node.Path;
-        Summary = $"LZNP · {packedSize} bytes packed";
+        Summary = summary ?? $"LZNP · {packedSize} bytes packed";
         Info = $"{picture.Description} · {picture.Width}x{picture.Height}";
         Image = new PixelImage(picture.Width, picture.Height, picture.Pixels);
     }

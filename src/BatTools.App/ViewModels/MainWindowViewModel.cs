@@ -205,6 +205,29 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                 return new MessageViewerViewModel(node.Path, $"Cannot read the picture: {exception.Message}");
             }
         }
+        if (node.Kind is NodeKind.File or NodeKind.McdSubFile && BatcomputerPictures.IsZoomForm(bytes.Span))
+        {
+            try
+            {
+                return new PictureViewerViewModel(node, BatcomputerPictures.ReadMap(bytes.Span), bytes.Length,
+                    $"FORM ZOOM · {bytes.Length} bytes packed");
+            }
+            catch (InvalidDataException exception)
+            {
+                return new MessageViewerViewModel(node.Path, $"Cannot read the map picture: {exception.Message}");
+            }
+        }
+        if (node.Kind is NodeKind.File or NodeKind.McdSubFile && BatcomputerPictures.IsPhotoForm(bytes.Span))
+        {
+            try
+            {
+                return new PhotoSetViewerViewModel(node, BatcomputerPictures.ReadPhotos(bytes.Span), bytes.Length);
+            }
+            catch (InvalidDataException exception)
+            {
+                return new MessageViewerViewModel(node.Path, $"Cannot read the clue photographs: {exception.Message}");
+            }
+        }
         if (node.Kind is NodeKind.McdSubFile && VehicleTable.IsVehicleTableName(node.Name))
         {
             try

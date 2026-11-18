@@ -261,6 +261,42 @@
       </DockPanel>
     </DataTemplate>
 
+    <DataTemplate DataType="vm:PhotoSetViewerViewModel">
+      <DockPanel>
+        <Border DockPanel.Dock="Top" Padding="12,8" BorderThickness="0,0,0,1"
+                BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+          <StackPanel Spacing="2">
+            <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding Summary}" Opacity="0.7" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+        <Grid ColumnDefinitions="160,Auto,*">
+          <ListBox Grid.Column="0" ItemsSource="{Binding Photos}" SelectedItem="{Binding SelectedPhoto}">
+            <ListBox.ItemTemplate>
+              <DataTemplate DataType="vm:PhotoItem">
+                <TextBlock Text="{Binding Title}" Classes="mono" />
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <GridSplitter Grid.Column="1" Width="4" ResizeDirection="Columns"
+                        Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
+          <DockPanel Grid.Column="2">
+            <ComboBox DockPanel.Dock="Top" ItemsSource="{Binding Zooms}" SelectedItem="{Binding Zoom}" MinWidth="70" Margin="12,8">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="x:Int32">
+                  <TextBlock Text="{Binding StringFormat='{}{0}x'}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+              <v:PixelImageView Image="{Binding Image}" Zoom="{Binding Zoom}" ShowRects="False"
+                                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
+            </ScrollViewer>
+          </DockPanel>
+        </Grid>
+      </DockPanel>
+    </DataTemplate>
+
     <DataTemplate DataType="vm:PictureViewerViewModel">
       <DockPanel>
         <Border DockPanel.Dock="Top" Padding="12,8" BorderThickness="0,0,0,1"
