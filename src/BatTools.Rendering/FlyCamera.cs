@@ -14,7 +14,14 @@ namespace BatTools.Rendering;
 /// <param name="Perspective">True when face sides are decided from <paramref name="Eye"/>, false from <paramref name="ViewDirection"/>.</param>
 /// <param name="EdgeDepthBias">Push of the outlines towards the viewer in clip z, so they show over the faces they outline (orthographic).</param>
 public readonly record struct CameraMatrices(
-    float[] Clip, float[] Rotation, Vector3 ViewDirection, Vector3 Eye, bool Perspective, float EdgeDepthBias);
+    float[] Clip, float[] Rotation, Vector3 ViewDirection, Vector3 Eye, bool Perspective, float EdgeDepthBias)
+{
+    /// <summary>
+    /// Camera relative views (<see cref="FlyCamera.ToMatrices(float, float, bool)"/> with <c>cameraRelative</c>): the matrices expect points
+    /// minus this world position and <c>Eye</c> is the origin. Zero for ordinary views, whose matrices take world points.
+    /// </summary>
+    public Vector3 Origin { get; init; }
+}
 
 /// <summary>
 /// A free perspective camera for flying through a scene: a position and a view direction (yaw and pitch), moved along the view
@@ -42,8 +49,17 @@ public sealed class FlyCamera
 
     public float SceneRadius { get; private set; } = 1;
 
-    /// <summary>Flying speed in model units per second at normal pace.</summary>
-    public float Speed => SceneRadius * 0.5f;
+    /// <summary>Flying speed in model units per second at normal pace (default: half the scene radius per second).</summary>
+    public float Speed => FixedSpeed ?? SceneRadius * 0.5f;
+
+    /// <summary>Overrides <see cref="Speed"/> for scenes whose radius says little about a useful pace (a whole city).</summary>
+    public float? FixedSpeed { get; set; }
+
+    /// <summary>Overrides the near clip distance (default: 1/30000 of the far distance).</summary>
+    public float? FixedNear { get; set; }
+
+    /// <summary>Overrides the far clip distance (default: from the distance to the scene centre and its radius).</summary>
+    public float? FixedFar { get; set; }
 
     public Vector3 Forward
     {
@@ -106,21 +122,29 @@ public sealed class FlyCamera
         Position += step * distance;
     }
 
-    public CameraMatrices ToMatrices(float width, float height)
+    public CameraMatrices ToMatrices(float width, float height) => ToMatrices(width, height, false);
+
+    /// <summary>
+    /// With <paramref name="cameraRelative"/> the camera sits at the origin of the matrices and the caller subtracts <see cref="Position"/>
+    /// from every point (<see cref="CameraMatrices.Origin"/>): far from the world origin a float cannot hold a position finely enough, and the
+    /// scene shakes; the difference of two nearby positions is small and exact.
+    /// </summary>
+    public CameraMatrices ToMatrices(float width, float height, bool cameraRelative)
     {
         var forward = Forward;
         var right = Right;
         var up = Vector3.Cross(right, forward);
 
         var toCentre = (SceneCentre - Position).Length();
-        var far = (toCentre + SceneRadius) * 1.2f + 1;
-        var near = MathF.Max(far / 30000f, 0.001f);
+        var far = FixedFar ?? (toCentre + SceneRadius) * 1.2f + 1;
+        var near = FixedNear ?? MathF.Max(far / 30000f, 0.001f);
         var focal = 1 / MathF.Tan(FovDegrees / 2 * MathF.PI / 180);
         var aspect = height > 0 ? width / height : 1;
 
         // Row vector convention of System.Numerics: v' = v * View * Projection. The memory order of the result is also the column
         // major order of the matrix GLSL multiplies with a column vector, so it can be uploaded as it is.
-        var view = Matrix4x4.CreateLookAt(Position, Position + forward, Vector3.UnitY);
+        var eye = cameraRelative ? Vector3.Zero : Position;
+        var view = Matrix4x4.CreateLookAt(eye, eye + forward, Vector3.UnitY);
         var projection = new Matrix4x4(
             focal / aspect, 0, 0, 0,
             0, focal, 0, 0,
@@ -142,6 +166,6 @@ public sealed class FlyCamera
             right.Y, -up.Y, forward.Y,
             right.Z, -up.Z, forward.Z,
         ];
-        return new CameraMatrices(clip, rotation, forward, Position, true, 0);
+        return new CameraMatrices(clip, rotation, forward, eye, true, 0) { Origin = cameraRelative ? Position : Vector3.Zero };
     }
 }

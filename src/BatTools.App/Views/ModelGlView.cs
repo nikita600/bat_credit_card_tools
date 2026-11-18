@@ -24,6 +24,14 @@ public sealed class ModelGlView : OpenGlControlBase
     public static readonly StyledProperty<int> SceneStampProperty =
         AvaloniaProperty.Register<ModelGlView, int>(nameof(SceneStamp));
 
+    /// <summary>A whole city (instanced map pieces) instead of one scene; when set it is drawn and <see cref="Scene"/> is ignored.</summary>
+    public static readonly StyledProperty<CityScene?> CityProperty =
+        AvaloniaProperty.Register<ModelGlView, CityScene?>(nameof(City));
+
+    /// <summary>Changes whenever the city's instance list or meshes changed (the city object stays the same).</summary>
+    public static readonly StyledProperty<int> CityStampProperty =
+        AvaloniaProperty.Register<ModelGlView, int>(nameof(CityStamp));
+
     public static readonly StyledProperty<double> YawProperty =
         AvaloniaProperty.Register<ModelGlView, double>(nameof(Yaw), defaultBindingMode: BindingMode.TwoWay);
 
@@ -60,6 +68,8 @@ public sealed class ModelGlView : OpenGlControlBase
 
     public ModelScene? Scene { get => GetValue(SceneProperty); set => SetValue(SceneProperty, value); }
     public int SceneStamp { get => GetValue(SceneStampProperty); set => SetValue(SceneStampProperty, value); }
+    public CityScene? City { get => GetValue(CityProperty); set => SetValue(CityProperty, value); }
+    public int CityStamp { get => GetValue(CityStampProperty); set => SetValue(CityStampProperty, value); }
     public bool FlyMode { get => GetValue(FlyModeProperty); set => SetValue(FlyModeProperty, value); }
     public FlyCamera? Fly { get => GetValue(FlyProperty); set => SetValue(FlyProperty, value); }
     public int CameraStamp { get => GetValue(CameraStampProperty); set => SetValue(CameraStampProperty, value); }
@@ -109,11 +119,25 @@ public sealed class ModelGlView : OpenGlControlBase
         if (_renderer is null)
             return;
         var scene = Scene;
+        var city = City;
         var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
         var width = (int)Math.Round(Bounds.Width * scale);
         var height = (int)Math.Round(Bounds.Height * scale);
         try
         {
+            if (city is not null)
+            {
+                var matrices = FlyMode && Fly is { } cityFly
+                    ? cityFly.ToMatrices((float)Bounds.Width, (float)Bounds.Height, cameraRelative: true)
+                    : new ModelCamera(new ModelViewSettings((float)Yaw, (float)Pitch, (float)ViewZoom, PanX: (float)PanX, PanY: (float)PanY),
+                        city.FitMin, city.FitMax, city.DepthRadius, (float)Bounds.Width, (float)Bounds.Height).ToMatrices();
+                _renderer.RenderCity(city, matrices, fb, width, height);
+                if (_renderer.CityUploadsPending)
+                    RequestNextFrameRendering(); // more meshes wait for the GPU: draw again to take the next few
+                if (_renderer.LastError is { } cityError)
+                    GlStatus = $"{_renderer.Info} · GL error {cityError}";
+                return;
+            }
             if (scene is null)
             {
                 // Nothing to show yet: an empty scene clears to the background.
@@ -153,7 +177,8 @@ public sealed class ModelGlView : OpenGlControlBase
         if (change.Property == SceneProperty || change.Property == SceneStampProperty || change.Property == YawProperty ||
             change.Property == PitchProperty || change.Property == ViewZoomProperty || change.Property == PanXProperty ||
             change.Property == PanYProperty || change.Property == BoundsProperty || change.Property == FlyModeProperty ||
-            change.Property == FlyProperty || change.Property == CameraStampProperty)
+            change.Property == FlyProperty || change.Property == CameraStampProperty || change.Property == CityProperty ||
+            change.Property == CityStampProperty)
             RequestNextFrameRendering();
     }
 }

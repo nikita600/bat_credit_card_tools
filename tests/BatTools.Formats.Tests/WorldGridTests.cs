@@ -32,6 +32,33 @@ public class WorldGridTests
     }
 
     [Fact]
+    public void ListsThePiecesWithTheirCells()
+    {
+        var piece = Assert.Single(WorldGrid.Read(Synthetic()).Pieces());
+
+        Assert.Equal(new PlacedPiece(3, 2, 0x105), piece);
+        Assert.Equal("0005", WorldGrid.PieceName(piece.TileId));
+        Assert.Equal("00C2", WorldGrid.PieceName(0x3C2)); // only the low 8 bits name the sub file; the group picks the archive
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 1)]
+    [InlineData(2, 0)]
+    [InlineData(3, 0)]
+    [InlineData(4, 2)]
+    [InlineData(5, 3)]
+    [InlineData(6, 4)]
+    [InlineData(7, 5)]
+    [InlineData(8, -1)]
+    [InlineData(15, -1)]
+    public void GroupSelectsTheChunkFile(int group, int file) => Assert.Equal(file, ChunkGroups.FileIndex(group));
+
+    [Fact]
+    public void ExteriorChunkFilesAreInTheOrderOfTheLevelDescriptor() =>
+        Assert.Equal(["EA_CHUNK.MCD", "EC_CHUNK.MCD", "EI_CHUNK.MCD", "EP_CHUNK.MCD", "ER_CHUNK.MCD", "ES_CHUNK.MCD"], ChunkGroups.ExteriorFiles);
+
+    [Fact]
     public void FooterIsNotAPiece()
     {
         var grid = WorldGrid.Read(Synthetic());

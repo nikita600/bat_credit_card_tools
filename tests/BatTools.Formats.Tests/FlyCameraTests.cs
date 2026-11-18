@@ -150,6 +150,42 @@ public class FlyCameraTests
     }
 
     [Fact]
+    public void FixedSpeedAndClipPlanesOverrideTheSceneDerivedOnes()
+    {
+        var camera = new FlyCamera { FixedSpeed = 100, FixedNear = 16, FixedFar = 400_000 };
+        camera.UpdateScene(Vector3.Zero, 30000);
+        Assert.Equal(100, camera.Speed);
+
+        var m = camera.ToMatrices(640, 480).Clip;
+        // Perspective matrix terms: m[10] = (far + near) / (near - far), m[14] = 2 far near / (near - far).
+        Assert.Equal((400_000f + 16) / (16 - 400_000f), m[10], 1e-3f);
+        Assert.Equal(2 * 400_000f * 16 / (16 - 400_000f), m[14], 1e-2f);
+    }
+
+    [Fact]
+    public void CameraRelativeMatricesPutTheEyeAtTheOriginAndGiveTheSameImage()
+    {
+        var camera = new FlyCamera { Position = new Vector3(1_500_000, 900, -2_000_000) };
+        camera.Look(35, -10);
+        var absolute = camera.ToMatrices(640, 480);
+        var relative = camera.ToMatrices(640, 480, true);
+
+        Assert.Equal(Vector3.Zero, relative.Eye);
+        Assert.Equal(camera.Position, relative.Origin);
+        Assert.Equal(Vector3.Zero, absolute.Origin);
+
+        // A point 1000 units in front of the camera lands on the same clip position either way.
+        var point = camera.Position + camera.Forward * 1000;
+        static Vector4 Apply(float[] m, Vector3 p) => new(
+            m[0] * p.X + m[4] * p.Y + m[8] * p.Z + m[12], m[1] * p.X + m[5] * p.Y + m[9] * p.Z + m[13],
+            m[2] * p.X + m[6] * p.Y + m[10] * p.Z + m[14], m[3] * p.X + m[7] * p.Y + m[11] * p.Z + m[15]);
+        var a = Apply(relative.Clip, point - relative.Origin);
+        Assert.Equal(0, a.X / a.W, 1e-3f);
+        Assert.Equal(0, a.Y / a.W, 1e-3f);
+        Assert.True(a.W > 0);
+    }
+
+    [Fact]
     public void FramingTakesTheDirectionOfTheOrbitView()
     {
         var orbit = new ModelCamera(new ModelViewSettings(30, 15, 1), Min, Max, 80, 640, 480);

@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using Silk.NET.OpenGL;
 
@@ -21,18 +22,20 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         layout(location = 3) in vec4 aColour;
         layout(location = 4) in float aMode;
         uniform mat4 uClip;
+        uniform vec3 uOffset;
         out vec3 vModel;
         out vec2 vUv;
         out vec4 vColour;
         flat out vec4 vRect;
         flat out float vMode;
         void main() {
-            vModel = aPos;
+            vec3 world = aPos + uOffset;
+            vModel = world;
             vUv = aUv;
             vColour = aColour;
             vRect = aRect;
             vMode = aMode;
-            gl_Position = uClip * vec4(aPos, 1.0);
+            gl_Position = uClip * vec4(world, 1.0);
         }
         """;
 
@@ -92,10 +95,12 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         uniform float uPersp;
         uniform float uBias;
         uniform float uCull;
+        uniform vec3 uOffset;
         void main() {
-            vec4 p = uClip * vec4(aPos, 1.0);
+            vec3 world = aPos + uOffset;
+            vec4 p = uClip * vec4(world, 1.0);
             p.z -= uBias;
-            vec3 d = uPersp > 0.5 ? aPos - uEye : uViewDir;
+            vec3 d = uPersp > 0.5 ? world - uEye : uViewDir;
             if (uCull > 0.5 && dot(aNormal, d) > 0.0) p = vec4(2.0, 2.0, 2.0, 1.0);
             gl_Position = p;
         }
@@ -142,20 +147,12 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         _es = es;
         Info = $"{gl.GetStringS(StringName.Renderer)} · {gl.GetStringS(StringName.Version)}";
 
-        _fill = new Program(gl, es, FillVertexShader, FillFragmentShader, "uClip", "uRot", "uAtlas", "uViewDir", "uEye", "uPersp");
-        _edge = new Program(gl, es, EdgeVertexShader, EdgeFragmentShader, "uClip", "uViewDir", "uEye", "uPersp", "uBias", "uCull");
+        _fill = new Program(gl, es, FillVertexShader, FillFragmentShader, "uClip", "uRot", "uAtlas", "uViewDir", "uEye", "uPersp", "uOffset");
+        _edge = new Program(gl, es, EdgeVertexShader, EdgeFragmentShader, "uClip", "uViewDir", "uEye", "uPersp", "uBias", "uCull", "uOffset");
         _colour = new Program(gl, es, ColourVertexShader, ColourFragmentShader, "uClip", "uPointSize");
 
-        var fillStride = (uint)Unsafe.SizeOf<FillVertex>();
-        _fillMesh = new Mesh(gl, fillStride,
-            new Attribute(0, 3, VertexAttribPointerType.Float, false, 0),
-            new Attribute(1, 2, VertexAttribPointerType.Float, false, 12),
-            new Attribute(2, 4, VertexAttribPointerType.Float, false, 20),
-            new Attribute(3, 4, VertexAttribPointerType.UnsignedByte, true, 36),
-            new Attribute(4, 1, VertexAttribPointerType.Float, false, 40));
-        _edgeMesh = new Mesh(gl, (uint)Unsafe.SizeOf<EdgeVertex>(),
-            new Attribute(0, 3, VertexAttribPointerType.Float, false, 0),
-            new Attribute(1, 3, VertexAttribPointerType.Float, false, 12));
+        _fillMesh = NewFillMesh(gl);
+        _edgeMesh = NewEdgeMesh(gl);
         var colourStride = (uint)Unsafe.SizeOf<ColourVertex>();
         _boneMesh = new Mesh(gl, colourStride,
             new Attribute(0, 3, VertexAttribPointerType.Float, false, 0),
@@ -166,6 +163,17 @@ public sealed unsafe class ModelGlRenderer : IDisposable
 
         _dummyTexture = CreateTexture(1, 1, [255, 255, 255, 255]);
     }
+
+    private static Mesh NewFillMesh(GL gl) => new(gl, (uint)Unsafe.SizeOf<FillVertex>(),
+        new Attribute(0, 3, VertexAttribPointerType.Float, false, 0),
+        new Attribute(1, 2, VertexAttribPointerType.Float, false, 12),
+        new Attribute(2, 4, VertexAttribPointerType.Float, false, 20),
+        new Attribute(3, 4, VertexAttribPointerType.UnsignedByte, true, 36),
+        new Attribute(4, 1, VertexAttribPointerType.Float, false, 40));
+
+    private static Mesh NewEdgeMesh(GL gl) => new(gl, (uint)Unsafe.SizeOf<EdgeVertex>(),
+        new Attribute(0, 3, VertexAttribPointerType.Float, false, 0),
+        new Attribute(1, 3, VertexAttribPointerType.Float, false, 12));
 
     /// <summary>GL renderer and version strings, for the status line.</summary>
     public string Info { get; }
@@ -185,24 +193,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         if (_disposed || pixelWidth <= 0 || pixelHeight <= 0)
             return;
         var gl = _gl;
-        for (var i = 0; i < 8 && gl.GetError() != GLEnum.NoError; i++)
-        {
-            // errors left by earlier GL users of this context are not ours
-        }
-        gl.BindFramebuffer(FramebufferTarget.Framebuffer, (uint)framebuffer);
-        gl.Viewport(0, 0, (uint)pixelWidth, (uint)pixelHeight);
-        gl.Disable(EnableCap.ScissorTest);
-        gl.Disable(EnableCap.Blend);
-        gl.Enable(EnableCap.DepthTest);
-        gl.DepthMask(true);
-        gl.DepthFunc(DepthFunction.Less);
-        gl.ClearColor(0x20 / 255f, 0x24 / 255f, 0x2A / 255f, 1f);
-        if (!_es)
-            gl.ClearDepth(1.0); // glClearDepth does not exist in ES, where the default (1.0) is used
-        gl.Clear((uint)(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit));
-        if (!_es)
-            gl.Enable(EnableCap.ProgramPointSize); // ES always honours gl_PointSize
-
+        BeginFrame(framebuffer, pixelWidth, pixelHeight);
         Upload(scene);
         if (scene.IsEmpty)
         {
@@ -223,6 +214,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
             gl.Uniform3(_fill.Uniform("uViewDir"), camera.ViewDirection.X, camera.ViewDirection.Y, camera.ViewDirection.Z);
             gl.Uniform3(_fill.Uniform("uEye"), camera.Eye.X, camera.Eye.Y, camera.Eye.Z);
             gl.Uniform1(_fill.Uniform("uPersp"), persp);
+            gl.Uniform3(_fill.Uniform("uOffset"), 0f, 0f, 0f);
             gl.ActiveTexture(TextureUnit.Texture0);
             gl.BindTexture(TextureTarget.Texture2D, _atlasTexture != 0 ? _atlasTexture : _dummyTexture);
             gl.Uniform1(_fill.Uniform("uAtlas"), 0);
@@ -261,6 +253,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
             gl.Uniform3(_edge.Uniform("uEye"), camera.Eye.X, camera.Eye.Y, camera.Eye.Z);
             gl.Uniform1(_edge.Uniform("uPersp"), persp);
             gl.Uniform1(_edge.Uniform("uCull"), settings.CullBackfaces ? 1f : 0f);
+            gl.Uniform3(_edge.Uniform("uOffset"), 0f, 0f, 0f);
             if (settings.Solid)
             {
                 // Over the faces they outline: pass at equal depth, with a small push towards the viewer (the software bias).
@@ -299,15 +292,210 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         CheckError();
     }
 
+    /// <summary>Pieces uploaded to the GPU in one frame at most, so that opening a big city does not stall one frame for seconds.</summary>
+    private const int MaxUploadsPerFrame = 6;
+
+    private readonly Dictionary<ModelScene, GpuPiece> _pieces = new(ReferenceEqualityComparer.Instance);
+    private int _cityGeneration = -1;
+
+    /// <summary>True when the last <see cref="RenderCity"/> left meshes un-uploaded (the view should ask for another frame).</summary>
+    public bool CityUploadsPending { get; private set; }
+
+    /// <summary>Number of piece meshes currently on the GPU.</summary>
+    public int ResidentPieces => _pieces.Count;
+
+    /// <summary>
+    /// Draws a city: every instance of <paramref name="city"/> whose mesh is built, from one shared atlas, each piece's vertex buffer
+    /// once per instance with the instance offset as a uniform. Meshes are uploaded on first use (a few per frame) and dropped when
+    /// they are no longer among the instances and many others are resident.
+    /// </summary>
+    public void RenderCity(CityScene city, in CameraMatrices camera, int framebuffer, int pixelWidth, int pixelHeight)
+    {
+        if (_disposed || pixelWidth <= 0 || pixelHeight <= 0)
+            return;
+        var gl = _gl;
+        BeginFrame(framebuffer, pixelWidth, pixelHeight);
+        UploadAtlas(city.Atlas);
+        if (city.Generation != _cityGeneration)
+        {
+            ClearPieces();
+            _cityGeneration = city.Generation;
+        }
+
+        var instances = city.Instances;
+        var ready = new List<(GpuPiece Gpu, Vector3 Offset)>(instances.Count);
+        var budget = MaxUploadsPerFrame;
+        CityUploadsPending = false;
+        foreach (var instance in instances)
+        {
+            if (instance.Piece.Mesh is not { } mesh)
+                continue;
+            if (!_pieces.TryGetValue(mesh, out var gpu))
+            {
+                if (budget-- <= 0)
+                {
+                    CityUploadsPending = true;
+                    continue;
+                }
+                gpu = _pieces[mesh] = GpuPiece.Create(gl, mesh);
+            }
+            ready.Add((gpu, instance.Offset - camera.Origin));
+        }
+        if (_pieces.Count > instances.Count + 256)
+            DropUnused(instances);
+
+        var clip = camera.Clip;
+        var persp = camera.Perspective ? 1f : 0f;
+        var settings = city.Settings;
+
+        gl.UseProgram(_fill.Id);
+        gl.UniformMatrix4(_fill.Uniform("uClip"), false, clip);
+        gl.UniformMatrix3(_fill.Uniform("uRot"), false, camera.Rotation);
+        gl.Uniform3(_fill.Uniform("uViewDir"), camera.ViewDirection.X, camera.ViewDirection.Y, camera.ViewDirection.Z);
+        gl.Uniform3(_fill.Uniform("uEye"), camera.Eye.X, camera.Eye.Y, camera.Eye.Z);
+        gl.Uniform1(_fill.Uniform("uPersp"), persp);
+        gl.ActiveTexture(TextureUnit.Texture0);
+        gl.BindTexture(TextureTarget.Texture2D, _atlasTexture != 0 ? _atlasTexture : _dummyTexture);
+        gl.Uniform1(_fill.Uniform("uAtlas"), 0);
+        if (settings.CullBackfaces)
+        {
+            gl.Enable(EnableCap.CullFace);
+            gl.CullFace(TriangleFace.Back);
+            gl.FrontFace(FrontFaceDirection.Ccw);
+        }
+        else
+        {
+            gl.Disable(EnableCap.CullFace);
+        }
+        var offset = camera.Perspective && settings.Edges && settings.Solid;
+        if (offset)
+        {
+            gl.Enable(EnableCap.PolygonOffsetFill);
+            gl.PolygonOffset(1f, 1f);
+        }
+        var offsetLocation = _fill.Uniform("uOffset");
+        foreach (var (gpu, at) in ready)
+        {
+            if (gpu.FillCount == 0)
+                continue;
+            gl.Uniform3(offsetLocation, at.X, at.Y, at.Z);
+            gl.BindVertexArray(gpu.Fill.Vao);
+            gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)gpu.FillCount);
+        }
+        if (offset)
+            gl.Disable(EnableCap.PolygonOffsetFill);
+        gl.Disable(EnableCap.CullFace);
+
+        if (ready.Any(r => r.Gpu.EdgeCount > 0))
+        {
+            gl.UseProgram(_edge.Id);
+            gl.UniformMatrix4(_edge.Uniform("uClip"), false, clip);
+            gl.Uniform3(_edge.Uniform("uViewDir"), camera.ViewDirection.X, camera.ViewDirection.Y, camera.ViewDirection.Z);
+            gl.Uniform3(_edge.Uniform("uEye"), camera.Eye.X, camera.Eye.Y, camera.Eye.Z);
+            gl.Uniform1(_edge.Uniform("uPersp"), persp);
+            gl.Uniform1(_edge.Uniform("uCull"), settings.CullBackfaces ? 1f : 0f);
+            gl.Uniform1(_edge.Uniform("uBias"), settings.Solid ? camera.EdgeDepthBias : 0f);
+            if (settings.Solid)
+                gl.DepthFunc(DepthFunction.Lequal);
+            else
+                gl.Disable(EnableCap.DepthTest);
+            var edgeOffset = _edge.Uniform("uOffset");
+            foreach (var (gpu, at) in ready)
+            {
+                if (gpu.EdgeCount == 0)
+                    continue;
+                gl.Uniform3(edgeOffset, at.X, at.Y, at.Z);
+                gl.BindVertexArray(gpu.Edge.Vao);
+                gl.DrawArrays(PrimitiveType.Lines, 0, (uint)gpu.EdgeCount);
+            }
+            gl.Enable(EnableCap.DepthTest);
+            gl.DepthFunc(DepthFunction.Less);
+        }
+
+        gl.BindVertexArray(0);
+        gl.UseProgram(0);
+        CheckError();
+    }
+
+    private void DropUnused(IReadOnlyList<CityInstance> instances)
+    {
+        var used = new HashSet<ModelScene>(ReferenceEqualityComparer.Instance);
+        foreach (var instance in instances)
+            if (instance.Piece.Mesh is { } mesh)
+                used.Add(mesh);
+        foreach (var key in _pieces.Keys.Where(k => !used.Contains(k)).ToList())
+        {
+            _pieces[key].Dispose(_gl);
+            _pieces.Remove(key);
+        }
+    }
+
+    private void ClearPieces()
+    {
+        foreach (var gpu in _pieces.Values)
+            gpu.Dispose(_gl);
+        _pieces.Clear();
+    }
+
+    /// <summary>The vertex buffers of one city piece.</summary>
+    private sealed class GpuPiece
+    {
+        public required Mesh Fill { get; init; }
+        public required Mesh Edge { get; init; }
+        public int FillCount { get; init; }
+        public int EdgeCount { get; init; }
+
+        public static GpuPiece Create(GL gl, ModelScene mesh)
+        {
+            var fill = NewFillMesh(gl);
+            var edge = NewEdgeMesh(gl);
+            fill.Upload(gl, mesh.Fill);
+            edge.Upload(gl, mesh.Edges);
+            return new GpuPiece { Fill = fill, Edge = edge, FillCount = mesh.FillCount, EdgeCount = mesh.EdgeCount };
+        }
+
+        public void Dispose(GL gl)
+        {
+            Fill.Dispose(gl);
+            Edge.Dispose(gl);
+        }
+    }
+
+    private void BeginFrame(int framebuffer, int pixelWidth, int pixelHeight)
+    {
+        var gl = _gl;
+        for (var i = 0; i < 8 && gl.GetError() != GLEnum.NoError; i++)
+        {
+            // errors left by earlier GL users of this context are not ours
+        }
+        gl.BindFramebuffer(FramebufferTarget.Framebuffer, (uint)framebuffer);
+        gl.Viewport(0, 0, (uint)pixelWidth, (uint)pixelHeight);
+        gl.Disable(EnableCap.ScissorTest);
+        gl.Disable(EnableCap.Blend);
+        gl.Enable(EnableCap.DepthTest);
+        gl.DepthMask(true);
+        gl.DepthFunc(DepthFunction.Less);
+        gl.ClearColor(0x20 / 255f, 0x24 / 255f, 0x2A / 255f, 1f);
+        if (!_es)
+            gl.ClearDepth(1.0); // glClearDepth does not exist in ES, where the default (1.0) is used
+        gl.Clear((uint)(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit));
+        if (!_es)
+            gl.Enable(EnableCap.ProgramPointSize); // ES always honours gl_PointSize
+    }
+
+    private void UploadAtlas(SpriteAtlas? atlas)
+    {
+        if (ReferenceEquals(atlas, _atlas))
+            return;
+        if (_atlasTexture != 0)
+            _gl.DeleteTexture(_atlasTexture);
+        _atlasTexture = atlas is not null ? CreateTexture(atlas.Width, atlas.Height, atlas.Rgba) : 0;
+        _atlas = atlas;
+    }
+
     private void Upload(ModelScene scene)
     {
-        if (!ReferenceEquals(scene.Atlas, _atlas))
-        {
-            if (_atlasTexture != 0)
-                _gl.DeleteTexture(_atlasTexture);
-            _atlasTexture = scene.Atlas is { } atlas ? CreateTexture(atlas.Width, atlas.Height, atlas.Rgba) : 0;
-            _atlas = scene.Atlas;
-        }
+        UploadAtlas(scene.Atlas);
         if (ReferenceEquals(scene, _uploaded) && scene.Version == _uploadedVersion)
             return;
         _fillMesh.Upload(_gl, scene.Fill);
@@ -343,6 +531,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        ClearPieces();
         _fill.Dispose(_gl);
         _edge.Dispose(_gl);
         _colour.Dispose(_gl);

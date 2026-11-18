@@ -93,6 +93,15 @@ public sealed class ModelScene
     public int Version { get; internal set; }
 
     public bool IsEmpty => FillN == 0 && EdgeN == 0 && BoneN == 0;
+
+    /// <summary>Cuts the arrays to the used size (a scene that is kept for a long time, e.g. a city piece, should not carry the growth slack).</summary>
+    public void Trim()
+    {
+        Array.Resize(ref FillData, FillN);
+        Array.Resize(ref EdgeData, EdgeN);
+        Array.Resize(ref BoneData, BoneN);
+        Array.Resize(ref JointData, JointN);
+    }
 }
 
 /// <summary>
@@ -111,9 +120,10 @@ public sealed class ModelSceneBuilder
     /// <summary>The scene this builder fills (the same instance every time).</summary>
     public ModelScene Scene => _scene;
 
+    /// <param name="sharedAtlas">An atlas that already holds the sprites of <paramref name="textures"/> (and of other meshes, e.g. a whole city); default: one built from the textures.</param>
     public ModelScene Build(
         IReadOnlyList<ModelVertex> meshVertices, IReadOnlyList<ModelPrimitive> primitives, ModelViewSettings settings,
-        ModelTextures? textures = null, ModelOverlay? overlay = null)
+        ModelTextures? textures = null, ModelOverlay? overlay = null, SpriteAtlas? sharedAtlas = null)
     {
         var scene = _scene;
         var vertices = overlay?.Vertices is { } posed && posed.Count == meshVertices.Count ? posed : meshVertices;
@@ -152,7 +162,7 @@ public sealed class ModelSceneBuilder
                 high[i] = vertices[i].Y > clip;
         }
 
-        var atlas = settings.Textured && colours is null && textures is not null ? SpriteAtlas.For(textures) : null;
+        var atlas = settings.Textured && colours is null && textures is not null ? sharedAtlas ?? SpriteAtlas.For(textures) : null;
         scene.Atlas = atlas;
 
         // Scratch for one polygon, outside the loop (stackalloc in a loop would grow the stack on every pass).

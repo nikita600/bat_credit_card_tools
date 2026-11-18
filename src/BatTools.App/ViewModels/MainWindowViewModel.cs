@@ -337,7 +337,16 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             try
             {
-                return new WorldGridViewerViewModel(node, WorldGrid.Read(bytes.Span));
+                var grid = WorldGrid.Read(bytes.Span);
+                var files = _image;
+                return new WorldGridViewerViewModel(node, grid, () => new CityViewerViewModel(() =>
+                {
+                    if (files is null)
+                        return (null, "No disc image is open.");
+                    var exe = (_exeData ??= ReadExeData(files)).Exe;
+                    var model = CityModel.Open(files, node.Path, grid, exe, out var reason);
+                    return (model, reason);
+                }, ViewOptions));
             }
             catch (InvalidDataException exception)
             {

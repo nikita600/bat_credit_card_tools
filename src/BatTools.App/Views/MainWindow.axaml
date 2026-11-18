@@ -177,22 +177,72 @@
             <TextBlock Text="{Binding Summary}" Opacity="0.7" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="12,8">
-          <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode}" MinWidth="160" />
-          <ComboBox ItemsSource="{Binding Zooms}" SelectedItem="{Binding Zoom}" MinWidth="70">
-            <ComboBox.ItemTemplate>
-              <DataTemplate x:DataType="x:Int32">
-                <TextBlock Text="{Binding StringFormat='{}{0}x'}" />
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
-          <TextBlock Text="{Binding Legend}" Opacity="0.7" VerticalAlignment="Center" />
-        </StackPanel>
-        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-          <v:PixelImageView Image="{Binding Image}" Zoom="{Binding Zoom}" ShowRects="False"
-                            HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
-        </ScrollViewer>
+        <TabControl SelectedIndex="{Binding SelectedTab}">
+          <TabItem Header="Grid">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="12,8">
+                <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode}" MinWidth="160" />
+                <ComboBox ItemsSource="{Binding Zooms}" SelectedItem="{Binding Zoom}" MinWidth="70">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="x:Int32">
+                      <TextBlock Text="{Binding StringFormat='{}{0}x'}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+                <TextBlock Text="{Binding Legend}" Opacity="0.7" VerticalAlignment="Center" />
+              </StackPanel>
+              <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                <v:PixelImageView Image="{Binding Image}" Zoom="{Binding Zoom}" ShowRects="False"
+                                  HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
+              </ScrollViewer>
+            </DockPanel>
+          </TabItem>
+          <TabItem Header="3D city">
+            <ContentControl Content="{Binding City}" />
+          </TabItem>
+        </TabControl>
       </DockPanel>
+    </DataTemplate>
+
+    <DataTemplate DataType="vm:CityViewerViewModel">
+      <Grid RowDefinitions="*,Auto,200">
+        <Grid Grid.Row="0">
+          <v:ModelGlView Margin="12" IsVisible="{Binding IsReady}"
+                         City="{Binding Scene}" CityStamp="{Binding SceneStamp}"
+                         Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
+                         FlyMode="{Binding Options.FlyMode}" Fly="{Binding FlyCamera}" CameraStamp="{Binding CameraStamp}"
+                         GlFailed="{Binding Options.GlFailed}" GlStatus="{Binding Options.GlStatus}" />
+          <v:OrbitSurface Margin="12" IsVisible="{Binding IsReady}"
+                          Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
+                          FlyMode="{Binding Options.FlyMode}" Fly="{Binding FlyCamera}" CameraStamp="{Binding CameraStamp}" />
+          <v:CityMapView Width="260" Height="260" Margin="24" HorizontalAlignment="Right" VerticalAlignment="Top"
+                         IsVisible="{Binding IsReady}" Image="{Binding MapImage}"
+                         CameraX="{Binding MapCameraX}" CameraZ="{Binding MapCameraZ}" Heading="{Binding MapHeading}"
+                         Radius="{Binding MapRadius}" Command="{Binding MoveToCommand}" />
+          <TextBlock Text="{Binding Status}" IsVisible="{Binding !IsReady}" Margin="24" TextWrapping="Wrap" Opacity="0.7" />
+        </Grid>
+        <GridSplitter Grid.Row="1" Height="4" ResizeDirection="Rows" HorizontalAlignment="Stretch"
+                      Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
+        <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="12,8" Spacing="4">
+            <SelectableTextBlock Text="{Binding Status}" IsVisible="{Binding IsReady}" Classes="mono" Opacity="0.8" />
+            <Grid ColumnDefinitions="110,*,60" IsVisible="{Binding IsReady}">
+              <TextBlock Text="Draw radius" VerticalAlignment="Center" />
+              <Slider Grid.Column="1" Minimum="1" Maximum="{Binding MaxRadius}" Value="{Binding DrawRadius}" />
+              <TextBlock Grid.Column="2" Text="{Binding DrawRadius, StringFormat='{}{0:0} pcs'}" VerticalAlignment="Center" Margin="8,0,0,0" />
+            </Grid>
+            <Grid ColumnDefinitions="110,*,60" IsVisible="{Binding IsReady}">
+              <TextBlock Text="Fly speed" VerticalAlignment="Center" />
+              <Slider Grid.Column="1" Minimum="500" Maximum="60000" Value="{Binding FlySpeed}" />
+              <TextBlock Grid.Column="2" Text="{Binding FlySpeed, StringFormat='{}{0:0}'}" VerticalAlignment="Center" Margin="8,0,0,0" />
+            </Grid>
+            <TextBlock Text="{Binding Options.GlStatus}" Opacity="0.6" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding Hint}" Opacity="0.6" TextWrapping="Wrap" />
+            <TextBlock Text="Overview map (top right): the arrow is the camera, the dashed circle the draw radius. Click or drag on the map to move the camera there (height and heading stay)."
+                       Opacity="0.6" TextWrapping="Wrap" />
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
     </DataTemplate>
 
     <DataTemplate DataType="vm:TintViewerViewModel">

@@ -37,6 +37,12 @@ earlier steps.
   scene. The orbit zoom of the GL views has no practical limit (0.001 .. 100000).
 - [x] View menu with the display switches shared by all 3D viewers (OpenGL, fly camera - on by default, solid, edges, textures, cull back faces,
   show undrawn): set once, they apply to every model and map viewer (`ViewOptions`).
+- [x] Whole-district 3D view (Assets > World grids > CMAP, tab "3D city"; `CityModel`, `CityViewerViewModel`, `CityScene`,
+  `ModelGlRenderer.RenderCity`): every piece of the grid at its cell, one mesh per distinct piece drawn at several offsets, one atlas for
+  all tile pages of the district, meshes built by worker threads nearest first, only the pieces within a draw radius of the camera
+  (slider) are drawn; GL only. Opens the exterior days `E1` / `E2` / `E3` (day = archive that holds the `CMAP`) and the interiors that
+  have their own `*_CHUNK.MCD`. Not yet: light colours / tint, semi-transparency, texture animation, markers for the records of the pieces,
+  start position from the level descriptor, frustum culling per piece, releasing the CPU copy of an uploaded mesh.
 - [x] Software rasteriser: edge-function fill, parallel bands, reused buffers, frames drawn on a worker thread (newest request wins).
 - [ ] Render backend interface and PS1 shader switches (affine mapping, vertex snapping, 15 bit colour, fog, semi-transparency, CLUT in the shader).
 - [x] Model viewer, geometry: `ModelForm` / `ModelMesh` reader, `ModelRasterizer` (software, orthographic, flat shading, wireframe), Models group in the Assets tab.

@@ -66,4 +66,38 @@ public sealed class WorldGrid
 
     /// <summary>True for a cell with a piece (not the footer).</summary>
     public bool HasPiece(int index) => !IsFooter(index, Words[index]) && TileId(Words[index]) != 0;
+
+    /// <summary>Every cell that holds a piece, row by row.</summary>
+    public IEnumerable<PlacedPiece> Pieces()
+    {
+        for (var i = 0; i < CellCount; i++)
+            if (HasPiece(i))
+                yield return new PlacedPiece(i % Side, i / Side, TileId(Words[i]));
+    }
+
+    /// <summary>Sub file name of a tile id in a <c>*_CHUNK.MCD</c>: <c>"00"</c> + the low 8 bits as two hex digits.</summary>
+    public static string PieceName(int tileId) => "00" + (tileId & 0xFF).ToString("X2");
+}
+
+/// <summary>A piece on the world grid: column (x) and row (z) of its cell and its 12-bit tile id.</summary>
+public readonly record struct PlacedPiece(int Column, int Row, int TileId)
+{
+    /// <summary>Edge of a piece in world units: 64 cells of 512.</summary>
+    public const int Size = 32768;
+}
+
+/// <summary>
+/// Which chunk file holds the pieces of a tile group. The group (<c>tile id &gt;&gt; 8</c>) selects one of the six chunk files of the
+/// level through the table at 0x800234D8 of the game (<c>{0, 1, 0, 0, 2, 3, 4, 5}</c>, see <c>world_grid.md</c> and <c>level_data.md</c>
+/// in the research repo). The exterior (level 0) lists <c>EA, EC, EI, EP, ER, ES</c>; every other level has a single chunk file.
+/// </summary>
+public static class ChunkGroups
+{
+    /// <summary>The six exterior chunk files in the order of the level descriptor (<c>LD+0x14</c>).</summary>
+    public static IReadOnlyList<string> ExteriorFiles { get; } = ["EA_CHUNK.MCD", "EC_CHUNK.MCD", "EI_CHUNK.MCD", "EP_CHUNK.MCD", "ER_CHUNK.MCD", "ES_CHUNK.MCD"];
+
+    private static readonly int[] GroupToFile = [0, 1, 0, 0, 2, 3, 4, 5];
+
+    /// <summary>Index of the chunk file (0..5) for a group, -1 for a group the table of the research repo does not cover (8..15).</summary>
+    public static int FileIndex(int group) => (uint)group < GroupToFile.Length ? GroupToFile[group] : -1;
 }

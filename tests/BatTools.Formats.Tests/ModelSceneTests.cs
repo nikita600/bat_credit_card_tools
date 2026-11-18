@@ -156,6 +156,54 @@ public class ModelSceneTests
     }
 
     [Fact]
+    public void SharedAtlasIsUsedInsteadOfOneBuiltFromTheTextures()
+    {
+        var own = Sprite(8, 8, 0xFFFF0000);
+        var other = Sprite(8, 8, 0xFF00FF00);
+        var shared = SpriteAtlas.Pack([other, own], 64);
+        var textures = new ModelTextures([own]);
+
+        var scene = new ModelSceneBuilder().Build(SquareVertices, [Prim(0, 1, 2, 3, Quad)], Solid, textures, null, shared);
+
+        Assert.Same(shared, scene.Atlas);
+        shared.TryGet(own, out var rect);
+        Assert.Equal(new[] { rect.X, rect.Y, rect.Width, rect.Height }.Select(v => (float)v),
+            new[] { scene.Fill[0].RectX, scene.Fill[0].RectY, scene.Fill[0].RectWidth, scene.Fill[0].RectHeight });
+        Assert.Equal(FillMode.Textured, scene.Fill[0].Mode);
+    }
+
+    [Fact]
+    public void TrimKeepsTheContentAndDropsTheSlack()
+    {
+        var scene = new ModelSceneBuilder().Build(SquareVertices, [Prim(0, 1, 2, 3, Quad)], Solid with { Edges = true });
+        var fill = scene.Fill.ToArray();
+        var edges = scene.Edges.ToArray();
+
+        scene.Trim();
+
+        Assert.Equal(fill, scene.Fill.ToArray());
+        Assert.Equal(edges, scene.Edges.ToArray());
+        Assert.Equal(6, scene.FillCount);
+    }
+
+    [Fact]
+    public void CityKeepsOneMeshForManyInstances()
+    {
+        var piece = new CityPiece(0x101);
+        Assert.Null(piece.Mesh);
+        var city = new CityScene
+        {
+            Instances = [new CityInstance(piece, new Vector3(0, 0, 0)), new CityInstance(piece, new Vector3(32768, 0, 0))],
+        };
+        Assert.False(city.IsComplete);
+
+        piece.Mesh = new ModelSceneBuilder().Build(SquareVertices, [Prim(0, 1, 2, 3, Quad)], Solid);
+
+        Assert.True(city.IsComplete);
+        Assert.Same(city.Instances[0].Piece.Mesh, city.Instances[1].Piece.Mesh);
+    }
+
+    [Fact]
     public void QuadBecomesTwoTrianglesAndFourOutlineSegments()
     {
         var scene = new ModelSceneBuilder().Build(SquareVertices, [Prim(0, 1, 2, 3, Quad)], Solid with { Edges = true });

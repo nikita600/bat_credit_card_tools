@@ -27,6 +27,9 @@ public sealed record MapTextureSource(string Archive, IReadOnlyList<IReadOnlyLis
 public sealed record MapTextureSet(
     IReadOnlyList<MapTextureSource> Sources, IReadOnlyList<int>? UvFlags, IReadOnlyList<int>? HandlerFlags, string? ExeNote);
 
+/// <summary>The decoded sprites of one tile page and its bit depth (4 or 8): a texture key fits only a page of the depth it names.</summary>
+public sealed record TilePageSprites(int Depth, IReadOnlyList<SpriteTexture?> Sprites);
+
 /// <summary>
 /// Finds and decodes the textures of a map piece (<c>MAP0</c>). The six texture keys of the header name tile pages (sub files
 /// <c>00xx</c>) of a <c>*_TPAGE.MCD</c>. The interiors have their own archive (<c>IB_CHUNK.MCD</c> -&gt; <c>IB_TPAGE.MCD</c>); the exterior chunk
@@ -64,14 +67,46 @@ public static class MapTextureLoader
         // Fewest missing pages first (stable, so the order above decides between equals).
         sources = sources.Select((s, i) => (s, i)).OrderBy(t => t.s.Missing).ThenBy(t => t.i).Select(t => t.s).ToList();
 
-        IReadOnlyList<int>? uvFlags = null, handlerFlags = null;
-        if (exe is not null)
-        {
-            handlerFlags = exe.Commands.Select(c => (int)c.HandlerFlags).ToArray();
-            // Map pieces are drawn with the request mask 0x0480: bit 0x80 selects the mirrored uv table of triangles.
-            uvFlags = exe.Commands.Select(c => c.UsesUvFlags ? c.HandlerFlags | 0x80 : 0).ToArray();
-        }
+        var (uvFlags, handlerFlags) = FlagsOf(exe);
         return new MapTextureSet(sources, uvFlags, handlerFlags, exeNote);
+    }
+
+    /// <summary>The uv flags and the full handler flags of the render command table in the EXE (both null without an EXE).</summary>
+    public static (IReadOnlyList<int>? UvFlags, IReadOnlyList<int>? HandlerFlags) FlagsOf(ExeInfo? exe)
+    {
+        if (exe is null)
+            return (null, null);
+        // Map pieces are drawn with the request mask 0x0480: bit 0x80 selects the mirrored uv table of triangles.
+        return (exe.Commands.Select(c => c.UsesUvFlags ? c.HandlerFlags | 0x80 : 0).ToArray(),
+                exe.Commands.Select(c => (int)c.HandlerFlags).ToArray());
+    }
+
+    /// <summary>
+    /// Every tile page of a <c>*_TPAGE.MCD</c>, decoded once, by sub file name: the sprite table of a texture key is the table of the
+    /// page it names, so all pieces of a city share the same <see cref="SpriteTexture"/> objects (and one atlas).
+    /// </summary>
+    public static Dictionary<string, TilePageSprites> LoadAllPages(IGameFiles files, string archive)
+    {
+        var entries = McdArchive.ReadDirectory(files.ReadRange(archive, 0, McdArchive.SlotCount * McdArchive.EntrySize).Span).ToArray();
+        var length = files.GetLength(archive);
+        var result = new Dictionary<string, TilePageSprites>();
+        foreach (var entry in entries)
+        {
+            if (entry.Offset + entry.Length > length || entry.Length < 16 ||
+                !MapTilePage.IsTilePageForm(files.ReadRange(archive, entry.Offset, 16).Span))
+                continue;
+            try
+            {
+                var page = MapTilePage.Read(files.ReadRange(archive, entry.Offset, checked((int)entry.Length)).Span);
+                var missing = 0;
+                result[entry.Name] = new TilePageSprites(page.Depth, Decode(page, ref missing, [], 0));
+            }
+            catch (InvalidDataException)
+            {
+                // a page that cannot be read leaves its polygons flat grey
+            }
+        }
+        return result;
     }
 
     private static MapTextureSource LoadArchive(IGameFiles files, string archive, MapPiece piece)

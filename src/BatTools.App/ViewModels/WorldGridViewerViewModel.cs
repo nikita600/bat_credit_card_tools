@@ -3,16 +3,23 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BatTools.App.ViewModels;
 
-/// <summary>Viewer for the world grid <c>CMAP</c>: the 128 x 128 cells as an image, coloured by a chosen field of the cell word.</summary>
-public sealed partial class WorldGridViewerViewModel : ViewerViewModel
+/// <summary>
+/// Viewer for the world grid <c>CMAP</c>: the 128 x 128 cells as an image, coloured by a chosen field of the cell word, and (second
+/// tab, created when first opened) the whole district in 3D.
+/// </summary>
+public sealed partial class WorldGridViewerViewModel : ViewerViewModel, IDisposable
 {
     private const uint EmptyColour = 0xFF202020;
 
     private readonly WorldGrid _grid;
 
-    public WorldGridViewerViewModel(TreeNodeViewModel node, WorldGrid grid)
+    private readonly Func<CityViewerViewModel> _cityFactory;
+
+    /// <param name="cityFactory">Creates the 3D city viewer; called when the tab is opened for the first time.</param>
+    public WorldGridViewerViewModel(TreeNodeViewModel node, WorldGrid grid, Func<CityViewerViewModel> cityFactory)
     {
         _grid = grid;
+        _cityFactory = cityFactory;
         Title = node.Path;
         var pieces = Enumerable.Range(0, WorldGrid.CellCount).Where(grid.HasPiece).ToList();
         var distinct = pieces.Select(i => WorldGrid.TileId(grid.Words[i])).Distinct().Count();
@@ -26,6 +33,21 @@ public sealed partial class WorldGridViewerViewModel : ViewerViewModel
     public string Summary { get; }
     public static IReadOnlyList<string> Modes { get; } = ["Tile group", "Tint index", "Minimap symbol", "Side mask"];
     public static IReadOnlyList<int> Zooms { get; } = [1, 2, 4, 6];
+
+    /// <summary>The 3D city, null until its tab was opened (reading all tile pages takes a moment).</summary>
+    [ObservableProperty]
+    private CityViewerViewModel? _city;
+
+    [ObservableProperty]
+    private int _selectedTab;
+
+    partial void OnSelectedTabChanged(int value)
+    {
+        if (value == 1)
+            City ??= _cityFactory();
+    }
+
+    public void Dispose() => City?.Dispose();
 
     [ObservableProperty]
     private string _mode = Modes[0];

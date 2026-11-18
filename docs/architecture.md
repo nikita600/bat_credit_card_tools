@@ -54,6 +54,10 @@ IRenderBackend { Upload(Mesh), Upload(Texture, Palette), Draw(Scene, Camera, Ren
   `ModelRasterizer`; it yields the clip matrix and the rotation for the shader) and `ModelGlRenderer` draws it. A scene depends on the pose
   and settings only, never on the viewpoint, so orbiting costs no buffer upload. Backface culling, the light level and the outline culling
   are done in the shaders from the screen-space orientation of each face.
+- A whole district is a `CityScene`: a list of `CityInstance` (a shared `CityPiece` mesh plus the world offset of its cell) and one atlas.
+  `ModelGlRenderer.RenderCity` keeps one vertex buffer per distinct mesh and draws it once per instance with the offset as a uniform
+  (`uOffset`), uploading a few meshes per frame. The app side (`CityModel`: grid, chunk archives, tile pages; `CityViewerViewModel`: draw
+  radius, worker threads) lives in `BatTools.App`; world coordinates are rebased on a piece near the middle so the floats stay small.
 - Scene content is built by small adapters from format models: `ModelScene` (mesh + skeleton + animation + skin weights),
   `MapScene` (world grid cells + map objects + enemy / light / lift markers), `TexturePageScene` (VRAM view).
 - Coordinates and units follow the game: 12 bit angles (4096 = full turn), 1/4096 fixed point, map cells of 512 units. The
