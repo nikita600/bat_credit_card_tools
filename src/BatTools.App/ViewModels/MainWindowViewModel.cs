@@ -6,6 +6,7 @@ using BatTools.Formats.Disc;
 using BatTools.Formats.Enemies;
 using BatTools.Formats.Levels;
 using BatTools.Formats.Maps;
+using BatTools.Formats.Models;
 using BatTools.Formats.Pictures;
 using BatTools.Formats.Sound;
 using BatTools.Formats.Text;
@@ -229,6 +230,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             catch (InvalidDataException exception)
             {
                 return new MessageViewerViewModel(node.Path, $"Cannot read the clue photographs: {exception.Message}");
+            }
+        }
+        if (node.Kind is NodeKind.File or NodeKind.McdSubFile && ModelForm.IsModelForm(bytes.Span))
+        {
+            try
+            {
+                return new ModelViewerViewModel(node, ModelForm.Read(bytes.Span), bytes.Length);
+            }
+            catch (InvalidDataException exception)
+            {
+                return new MessageViewerViewModel(node.Path, $"Cannot read the models: {exception.Message}");
             }
         }
         if (node.Kind is NodeKind.File or NodeKind.McdSubFile && SoundBanks.IsSoundForm(bytes.Span))

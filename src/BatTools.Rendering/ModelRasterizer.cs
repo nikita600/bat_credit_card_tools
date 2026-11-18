@@ -1,0 +1,196 @@
+using BatTools.Formats.Models;
+
+namespace BatTools.Rendering;
+
+/// <summary>How a model is drawn by <see cref="ModelRasterizer"/>.</summary>
+/// <param name="YawDegrees">Turn about the vertical axis.</param>
+/// <param name="PitchDegrees">Tilt about the horizontal axis.</param>
+/// <param name="Zoom">1 = the model fits the image.</param>
+/// <param name="Solid">Fill the polygons (flat shaded).</param>
+/// <param name="Edges">Draw the polygon outlines.</param>
+/// <param name="CullBackfaces">Drop polygons that face away (winding as the game's <c>NCLIP</c> test); off = lit from both sides.</param>
+/// <param name="ShowUndrawn">Also draw primitives the game never draws (handlers 0x11, 0x1A, 0x1C): a triangle when <c>v[3]</c> is 0, else a quad.</param>
+public readonly record struct ModelViewSettings(
+    float YawDegrees = 30, float PitchDegrees = 15, float Zoom = 1, bool Solid = true, bool Edges = false, bool CullBackfaces = false, bool ShowUndrawn = false);
+
+/// <summary>
+/// Software renderer for the geometry of a model: orthographic, z-buffered, flat shading from one light. No textures yet.
+/// The model is in game units (y down, as on the PS1 screen); the conversion to float happens here, as the architecture
+/// notes require. Output is <c>0xAARRGGBB</c>, row-major.
+/// </summary>
+public static class ModelRasterizer
+{
+    public const uint Background = 0xFF20242A;
+    private const uint EdgeColour = 0xFF00E0FF;
+
+    public static uint[] Render(ModelMesh mesh, ModelViewSettings settings, int width, int height)
+    {
+        var pixels = new uint[width * height];
+        Array.Fill(pixels, Background);
+        if (mesh.Vertices.Count == 0 || width < 2 || height < 2)
+            return pixels;
+
+        // Centre and radius of the vertex cloud, so every model fills the image.
+        float minX = float.MaxValue, minY = float.MaxValue, minZ = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue, maxZ = float.MinValue;
+        foreach (var v in mesh.Vertices)
+        {
+            minX = Math.Min(minX, v.X); maxX = Math.Max(maxX, v.X);
+            minY = Math.Min(minY, v.Y); maxY = Math.Max(maxY, v.Y);
+            minZ = Math.Min(minZ, v.Z); maxZ = Math.Max(maxZ, v.Z);
+        }
+        float cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, cz = (minZ + maxZ) / 2;
+        var radius = MathF.Max(1, MathF.Sqrt((maxX - minX) * (maxX - minX) + (maxY - minY) * (maxY - minY) + (maxZ - minZ) * (maxZ - minZ)) / 2);
+        var scale = settings.Zoom * Math.Min(width, height) / 2f / radius * 0.95f;
+
+        var yaw = settings.YawDegrees * MathF.PI / 180;
+        var pitch = settings.PitchDegrees * MathF.PI / 180;
+        float cosY = MathF.Cos(yaw), sinY = MathF.Sin(yaw), cosP = MathF.Cos(pitch), sinP = MathF.Sin(pitch);
+
+        var projected = new Vec[mesh.Vertices.Count];
+        for (var i = 0; i < projected.Length; i++)
+        {
+            var v = mesh.Vertices[i];
+            float x = v.X - cx, y = v.Y - cy, z = v.Z - cz;
+            // Yaw about Y, then pitch about X.
+            var x1 = x * cosY + z * sinY;
+            var z1 = -x * sinY + z * cosY;
+            var y2 = y * cosP - z1 * sinP;
+            var z2 = y * sinP + z1 * cosP;
+            projected[i] = new Vec(width / 2f + x1 * scale, height / 2f + y2 * scale, z2 * scale);
+        }
+
+        var depth = new float[width * height];
+        Array.Fill(depth, float.PositiveInfinity);
+        Span<Vec> poly = stackalloc Vec[4];
+
+        if (settings.Solid)
+        {
+            foreach (var primitive in mesh.Primitives)
+            {
+                if (!TryGather(primitive, projected, settings.ShowUndrawn, poly, out var count))
+                    continue;
+                for (var t = 1; t + 1 < count; t++)
+                {
+                    var a = poly[0];
+                    var b = poly[t];
+                    var c = poly[t + 1];
+                    var area = (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
+                    if (area == 0)
+                        continue;
+                    var facing = Facing(a, b, c);
+                    if (settings.CullBackfaces && facing < 0)
+                        continue;
+                    FillTriangle(pixels, depth, width, height, a, b, c, Shade(a, b, c, facing));
+                }
+            }
+        }
+
+        if (settings.Edges)
+        {
+            // In solid mode the lines are depth tested (with a small bias); in pure wireframe nothing is hidden.
+            var bias = settings.Solid ? 0.01f * radius * scale : float.PositiveInfinity;
+            foreach (var primitive in mesh.Primitives)
+            {
+                if (!TryGather(primitive, projected, settings.ShowUndrawn, poly, out var count))
+                    continue;
+                if (settings.CullBackfaces && Facing(poly[0], poly[1], poly[2]) < 0)
+                    continue;
+                for (var i = 0; i < count; i++)
+                    DrawLine(pixels, depth, width, height, poly[i], poly[(i + 1) % count], bias);
+            }
+        }
+        return pixels;
+    }
+
+    private readonly record struct Vec(float X, float Y, float Z);
+
+    /// <summary>Collects the screen vertices of a primitive in outline order (<c>v0, v1, v2[, v3]</c>); false for anything not drawn.</summary>
+    private static bool TryGather(ModelPrimitive p, Vec[] projected, bool showUndrawn, Span<Vec> poly, out int count)
+    {
+        count = 0;
+        var shape = p.Shape;
+        if (shape == PrimitiveShape.None)
+        {
+            if (!showUndrawn)
+                return false;
+            shape = p.Vertex3 != 0 ? PrimitiveShape.Quad : PrimitiveShape.Triangle; // a guess: the game never reads these
+        }
+        count = shape == PrimitiveShape.Quad ? 4 : 3;
+        Span<int> index = [p.V0, p.V1, p.V2, p.Vertex3];
+        for (var i = 0; i < count; i++)
+        {
+            if (index[i] >= projected.Length)
+                return false; // Bad index: skip the primitive instead of failing the whole view.
+            poly[i] = projected[index[i]];
+        }
+        return true;
+    }
+
+    /// <summary>Sign of the facing: positive for polygons whose screen winding is counter-clockwise on a y-down screen.</summary>
+    private static float Facing(Vec a, Vec b, Vec c) => (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
+
+    private static uint Shade(Vec a, Vec b, Vec c, float facing)
+    {
+        // Normal from the projected triangle (z is depth towards the viewer's far side); light comes from upper left, in front.
+        float ux = b.X - a.X, uy = b.Y - a.Y, uz = b.Z - a.Z;
+        float vx = c.X - a.X, vy = c.Y - a.Y, vz = c.Z - a.Z;
+        float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        var length = MathF.Sqrt(nx * nx + ny * ny + nz * nz);
+        if (length == 0)
+            return 0xFF808080;
+        if (facing < 0)
+        {
+            nx = -nx; ny = -ny; nz = -nz;
+        }
+        // After the flip above the normal points away from the viewer (+z is depth into the screen), so the light, which sits
+        // on the viewer's side, upper left, has a positive z here.
+        const float lx = -0.4f, ly = -0.5f, lz = 0.75f;
+        var lightLength = MathF.Sqrt(lx * lx + ly * ly + lz * lz);
+        var dot = (nx * lx + ny * ly + nz * lz) / (length * lightLength);
+        var level = 0.3f + 0.7f * Math.Clamp(dot, 0, 1);
+        var grey = (byte)Math.Clamp((int)(level * 230), 0, 255);
+        return 0xFF000000u | (uint)(grey * 0x010101);
+    }
+
+    private static void FillTriangle(uint[] pixels, float[] depth, int width, int height, Vec a, Vec b, Vec c, uint colour)
+    {
+        var minX = Math.Max(0, (int)MathF.Floor(Math.Min(a.X, Math.Min(b.X, c.X))));
+        var maxX = Math.Min(width - 1, (int)MathF.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X))));
+        var minY = Math.Max(0, (int)MathF.Floor(Math.Min(a.Y, Math.Min(b.Y, c.Y))));
+        var maxY = Math.Min(height - 1, (int)MathF.Ceiling(Math.Max(a.Y, Math.Max(b.Y, c.Y))));
+        var area = (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
+        for (var y = minY; y <= maxY; y++)
+        for (var x = minX; x <= maxX; x++)
+        {
+            float px = x + 0.5f, py = y + 0.5f;
+            var w0 = ((b.X - px) * (c.Y - py) - (b.Y - py) * (c.X - px)) / area;
+            var w1 = ((c.X - px) * (a.Y - py) - (c.Y - py) * (a.X - px)) / area;
+            var w2 = 1 - w0 - w1;
+            if (w0 < 0 || w1 < 0 || w2 < 0)
+                continue;
+            var z = w0 * a.Z + w1 * b.Z + w2 * c.Z;
+            var i = y * width + x;
+            if (z >= depth[i])
+                continue;
+            depth[i] = z;
+            pixels[i] = colour;
+        }
+    }
+
+    private static void DrawLine(uint[] pixels, float[] depth, int width, int height, Vec from, Vec to, float bias)
+    {
+        var steps = (int)MathF.Ceiling(Math.Max(Math.Abs(to.X - from.X), Math.Abs(to.Y - from.Y)));
+        for (var s = 0; s <= steps; s++)
+        {
+            var t = steps == 0 ? 0 : (float)s / steps;
+            var x = (int)(from.X + (to.X - from.X) * t);
+            var y = (int)(from.Y + (to.Y - from.Y) * t);
+            if ((uint)x >= (uint)width || (uint)y >= (uint)height)
+                continue;
+            var z = from.Z + (to.Z - from.Z) * t;
+            var i = y * width + x;
+            if (z <= depth[i] + bias)
+                pixels[i] = EdgeColour;
+        }
+    }
+}

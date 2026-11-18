@@ -9,5 +9,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\BatTools.Formats\BatTools.Formats.csproj" />
+    <ProjectReference Include="..\..\src\BatTools.Rendering\BatTools.Rendering.csproj" />
   </ItemGroup>
 </Project>

@@ -341,6 +341,52 @@
       </DockPanel>
     </DataTemplate>
 
+    <DataTemplate DataType="vm:ModelViewerViewModel">
+      <DockPanel>
+        <Border DockPanel.Dock="Top" Padding="12,8" BorderThickness="0,0,0,1"
+                BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+          <StackPanel Spacing="2">
+            <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding Summary}" Opacity="0.7" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+        <Grid ColumnDefinitions="190,Auto,*">
+          <ListBox Grid.Column="0" ItemsSource="{Binding Models}" SelectedItem="{Binding SelectedModel}">
+            <ListBox.ItemTemplate>
+              <DataTemplate DataType="vm:ModelItem">
+                <TextBlock Text="{Binding Title}" Classes="mono" />
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <GridSplitter Grid.Column="1" Width="4" ResizeDirection="Columns"
+                        Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
+          <DockPanel Grid.Column="2">
+            <StackPanel DockPanel.Dock="Top" Margin="12,8" Spacing="4">
+              <StackPanel Orientation="Horizontal" Spacing="16">
+                <CheckBox Content="Solid" IsChecked="{Binding Solid}" />
+                <CheckBox Content="Edges" IsChecked="{Binding Edges}" />
+                <CheckBox Content="Cull back faces" IsChecked="{Binding CullBackfaces}" />
+                <CheckBox Content="Show undrawn (handlers 0x11, 0x1A, 0x1C)" IsChecked="{Binding ShowUndrawn}" />
+              </StackPanel>
+              <Grid ColumnDefinitions="60,*" RowDefinitions="Auto,Auto,Auto">
+                <TextBlock Grid.Row="0" Text="Yaw" VerticalAlignment="Center" />
+                <Slider Grid.Row="0" Grid.Column="1" Minimum="-180" Maximum="180" Value="{Binding Yaw}" />
+                <TextBlock Grid.Row="1" Text="Pitch" VerticalAlignment="Center" />
+                <Slider Grid.Row="1" Grid.Column="1" Minimum="-90" Maximum="90" Value="{Binding Pitch}" />
+                <TextBlock Grid.Row="2" Text="Zoom" VerticalAlignment="Center" />
+                <Slider Grid.Row="2" Grid.Column="1" Minimum="0.25" Maximum="4" Value="{Binding ZoomFactor}" />
+              </Grid>
+              <SelectableTextBlock Text="{Binding Details}" Classes="mono" Opacity="0.8" />
+            </StackPanel>
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+              <v:PixelImageView Image="{Binding Image}" Zoom="1" ShowRects="False"
+                                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
+            </ScrollViewer>
+          </DockPanel>
+        </Grid>
+      </DockPanel>
+    </DataTemplate>
+
     <DataTemplate DataType="vm:MapViewerViewModel">
       <DockPanel>
         <Border DockPanel.Dock="Top" Padding="12,8" BorderThickness="0,0,0,1"

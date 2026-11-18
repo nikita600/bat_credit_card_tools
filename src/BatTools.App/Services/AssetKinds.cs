@@ -3,6 +3,7 @@ using BatTools.Formats.Demos;
 using BatTools.Formats.Enemies;
 using BatTools.Formats.Levels;
 using BatTools.Formats.Maps;
+using BatTools.Formats.Models;
 using BatTools.Formats.Pictures;
 using BatTools.Formats.Sound;
 using BatTools.Formats.Text;
@@ -34,6 +35,8 @@ public static class AssetKinds
             (_, header) => BatcomputerPictures.IsZoomForm(header)),
         new("Photos", "Batcomputer clue photographs FORM GFXC: 80 x 60 pixels, 256 colour palette",
             (_, header) => BatcomputerPictures.IsPhotoForm(header)),
+        new("Models", "Models FORM MODL: M / O meshes, S skeletons, W skins, N animations (district archives, CLUE.MCD)",
+            (_, header) => ModelForm.IsModelForm(header)),
         new("Sound banks", "Sound banks FORM SFX0: sound parameters and SPU ADPCM samples (FRONTEND.MCD, INGAME.MCD)",
             (_, header) => SoundBanks.IsSoundForm(header)),
         new("Text", "Localised text <LANG><kind> (ENG GER SPA ITA FRE AME JAP): zero-terminated strings of glyph numbers",
