@@ -39,6 +39,17 @@ public sealed class ModelGlView : OpenGlControlBase
     public static readonly StyledProperty<double> PanYProperty =
         AvaloniaProperty.Register<ModelGlView, double>(nameof(PanY), defaultBindingMode: BindingMode.TwoWay);
 
+    /// <summary>Draw from the <see cref="Fly"/> camera (perspective) instead of the orbit values (orthographic, as the software view).</summary>
+    public static readonly StyledProperty<bool> FlyModeProperty =
+        AvaloniaProperty.Register<ModelGlView, bool>(nameof(FlyMode));
+
+    public static readonly StyledProperty<FlyCamera?> FlyProperty =
+        AvaloniaProperty.Register<ModelGlView, FlyCamera?>(nameof(Fly));
+
+    /// <summary>Changes whenever the fly camera was moved (the camera object stays the same).</summary>
+    public static readonly StyledProperty<int> CameraStampProperty =
+        AvaloniaProperty.Register<ModelGlView, int>(nameof(CameraStamp));
+
     public static readonly StyledProperty<bool> GlFailedProperty =
         AvaloniaProperty.Register<ModelGlView, bool>(nameof(GlFailed), defaultBindingMode: BindingMode.OneWayToSource);
 
@@ -49,6 +60,9 @@ public sealed class ModelGlView : OpenGlControlBase
 
     public ModelScene? Scene { get => GetValue(SceneProperty); set => SetValue(SceneProperty, value); }
     public int SceneStamp { get => GetValue(SceneStampProperty); set => SetValue(SceneStampProperty, value); }
+    public bool FlyMode { get => GetValue(FlyModeProperty); set => SetValue(FlyModeProperty, value); }
+    public FlyCamera? Fly { get => GetValue(FlyProperty); set => SetValue(FlyProperty, value); }
+    public int CameraStamp { get => GetValue(CameraStampProperty); set => SetValue(CameraStampProperty, value); }
     public double Yaw { get => GetValue(YawProperty); set => SetValue(YawProperty, value); }
     public double Pitch { get => GetValue(PitchProperty); set => SetValue(PitchProperty, value); }
     public double ViewZoom { get => GetValue(ViewZoomProperty); set => SetValue(ViewZoomProperty, value); }
@@ -105,8 +119,15 @@ public sealed class ModelGlView : OpenGlControlBase
                 // Nothing to show yet: an empty scene clears to the background.
                 scene = EmptyScene;
             }
-            var view = new ModelViewSettings((float)Yaw, (float)Pitch, (float)ViewZoom, PanX: (float)PanX, PanY: (float)PanY);
-            _renderer.Render(scene, view, fb, width, height, (float)Bounds.Width, (float)Bounds.Height);
+            if (FlyMode && Fly is { } fly)
+            {
+                _renderer.Render(scene, fly.ToMatrices((float)Bounds.Width, (float)Bounds.Height), fb, width, height);
+            }
+            else
+            {
+                var view = new ModelViewSettings((float)Yaw, (float)Pitch, (float)ViewZoom, PanX: (float)PanX, PanY: (float)PanY);
+                _renderer.Render(scene, view, fb, width, height, (float)Bounds.Width, (float)Bounds.Height);
+            }
             if (_renderer.LastError is { } error)
                 GlStatus = $"{_renderer.Info} · GL error {error}";
         }
@@ -131,7 +152,8 @@ public sealed class ModelGlView : OpenGlControlBase
         base.OnPropertyChanged(change);
         if (change.Property == SceneProperty || change.Property == SceneStampProperty || change.Property == YawProperty ||
             change.Property == PitchProperty || change.Property == ViewZoomProperty || change.Property == PanXProperty ||
-            change.Property == PanYProperty || change.Property == BoundsProperty)
+            change.Property == PanYProperty || change.Property == BoundsProperty || change.Property == FlyModeProperty ||
+            change.Property == FlyProperty || change.Property == CameraStampProperty)
             RequestNextFrameRendering();
     }
 }

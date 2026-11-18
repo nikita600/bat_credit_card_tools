@@ -37,10 +37,13 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         """;
 
     // The light level is computed per pixel from the face normal (the cross product of the screen derivatives of the model position,
-    // so it is flat per triangle), turned into screen space and flipped to face the viewer: the software renderer's Shade().
+    // so it is flat per triangle), turned away from the viewer and into screen space: the software renderer's Shade().
     private const string FillFragmentShader = """
         uniform sampler2D uAtlas;
         uniform mat3 uRot;
+        uniform vec3 uViewDir;
+        uniform vec3 uEye;
+        uniform float uPersp;
         in vec3 vModel;
         in vec2 vUv;
         in vec4 vColour;
@@ -52,8 +55,11 @@ public sealed unsafe class ModelGlRenderer : IDisposable
             vec3 n = cross(dFdx(vModel), dFdy(vModel));
             float len = length(n);
             if (len == 0.0) return 0.6;
-            vec3 s = uRot * (n / len);
-            if (s.z < 0.0) s = -s;
+            n /= len;
+            // Turn the normal away from the viewer (the software renderer flips its screen space normal to z >= 0, which is this).
+            vec3 d = uPersp > 0.5 ? vModel - uEye : uViewDir;
+            if (dot(n, d) < 0.0) n = -n;
+            vec3 s = uRot * n;
             return 0.3 + 0.7 * clamp(dot(s, normalize(vec3(-0.4, -0.5, 0.75))), 0.0, 1.0);
         }
 
@@ -81,13 +87,16 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         layout(location = 0) in vec3 aPos;
         layout(location = 1) in vec3 aNormal;
         uniform mat4 uClip;
-        uniform mat3 uRot;
+        uniform vec3 uViewDir;
+        uniform vec3 uEye;
+        uniform float uPersp;
         uniform float uBias;
         uniform float uCull;
         void main() {
             vec4 p = uClip * vec4(aPos, 1.0);
             p.z -= uBias;
-            if (uCull > 0.5 && (uRot * aNormal).z > 0.0) p = vec4(2.0, 2.0, 2.0, 1.0);
+            vec3 d = uPersp > 0.5 ? aPos - uEye : uViewDir;
+            if (uCull > 0.5 && dot(aNormal, d) > 0.0) p = vec4(2.0, 2.0, 2.0, 1.0);
             gl_Position = p;
         }
         """;
@@ -133,8 +142,8 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         _es = es;
         Info = $"{gl.GetStringS(StringName.Renderer)} · {gl.GetStringS(StringName.Version)}";
 
-        _fill = new Program(gl, es, FillVertexShader, FillFragmentShader, "uClip", "uRot", "uAtlas");
-        _edge = new Program(gl, es, EdgeVertexShader, EdgeFragmentShader, "uClip", "uRot", "uBias", "uCull");
+        _fill = new Program(gl, es, FillVertexShader, FillFragmentShader, "uClip", "uRot", "uAtlas", "uViewDir", "uEye", "uPersp");
+        _edge = new Program(gl, es, EdgeVertexShader, EdgeFragmentShader, "uClip", "uViewDir", "uEye", "uPersp", "uBias", "uCull");
         _colour = new Program(gl, es, ColourVertexShader, ColourFragmentShader, "uClip", "uPointSize");
 
         var fillStride = (uint)Unsafe.SizeOf<FillVertex>();
@@ -167,7 +176,11 @@ public sealed unsafe class ModelGlRenderer : IDisposable
     /// <summary>Compiles the shaders and creates the buffers; throws <see cref="InvalidOperationException"/> with the compiler log when that fails.</summary>
     public static ModelGlRenderer Create(GL gl, bool openGlEs) => new(gl, openGlEs);
 
-    public void Render(ModelScene scene, ModelViewSettings view, int framebuffer, int pixelWidth, int pixelHeight, float logicalWidth, float logicalHeight)
+    /// <summary>Draws with the orbit camera of <paramref name="view"/> (the software renderer's placement), the viewport in logical units.</summary>
+    public void Render(ModelScene scene, ModelViewSettings view, int framebuffer, int pixelWidth, int pixelHeight, float logicalWidth, float logicalHeight) =>
+        Render(scene, new ModelCamera(view, scene.FitMin, scene.FitMax, scene.DepthRadius, logicalWidth, logicalHeight).ToMatrices(), framebuffer, pixelWidth, pixelHeight);
+
+    public void Render(ModelScene scene, in CameraMatrices camera, int framebuffer, int pixelWidth, int pixelHeight)
     {
         if (_disposed || pixelWidth <= 0 || pixelHeight <= 0)
             return;
@@ -197,9 +210,9 @@ public sealed unsafe class ModelGlRenderer : IDisposable
             return;
         }
 
-        var camera = new ModelCamera(view, scene.FitMin, scene.FitMax, scene.DepthRadius, logicalWidth, logicalHeight);
-        var clip = camera.ClipMatrix();
-        var rotation = camera.RotationMatrix();
+        var clip = camera.Clip;
+        var rotation = camera.Rotation;
+        var persp = camera.Perspective ? 1f : 0f;
         var settings = scene.Settings;
 
         if (scene.FillCount > 0)
@@ -207,6 +220,9 @@ public sealed unsafe class ModelGlRenderer : IDisposable
             gl.UseProgram(_fill.Id);
             gl.UniformMatrix4(_fill.Uniform("uClip"), false, clip);
             gl.UniformMatrix3(_fill.Uniform("uRot"), false, rotation);
+            gl.Uniform3(_fill.Uniform("uViewDir"), camera.ViewDirection.X, camera.ViewDirection.Y, camera.ViewDirection.Z);
+            gl.Uniform3(_fill.Uniform("uEye"), camera.Eye.X, camera.Eye.Y, camera.Eye.Z);
+            gl.Uniform1(_fill.Uniform("uPersp"), persp);
             gl.ActiveTexture(TextureUnit.Texture0);
             gl.BindTexture(TextureTarget.Texture2D, _atlasTexture != 0 ? _atlasTexture : _dummyTexture);
             gl.Uniform1(_fill.Uniform("uAtlas"), 0);
@@ -222,8 +238,18 @@ public sealed unsafe class ModelGlRenderer : IDisposable
             {
                 gl.Disable(EnableCap.CullFace);
             }
+            // In perspective the depth is not linear, so a fixed push of the outlines does not work at every distance: the faces go
+            // back a little instead, by the slope of each polygon.
+            var offset = camera.Perspective && settings.Edges && settings.Solid;
+            if (offset)
+            {
+                gl.Enable(EnableCap.PolygonOffsetFill);
+                gl.PolygonOffset(1f, 1f);
+            }
             gl.BindVertexArray(_fillMesh.Vao);
             gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)scene.FillCount);
+            if (offset)
+                gl.Disable(EnableCap.PolygonOffsetFill);
             gl.Disable(EnableCap.CullFace);
         }
 
@@ -231,12 +257,14 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         {
             gl.UseProgram(_edge.Id);
             gl.UniformMatrix4(_edge.Uniform("uClip"), false, clip);
-            gl.UniformMatrix3(_edge.Uniform("uRot"), false, rotation);
+            gl.Uniform3(_edge.Uniform("uViewDir"), camera.ViewDirection.X, camera.ViewDirection.Y, camera.ViewDirection.Z);
+            gl.Uniform3(_edge.Uniform("uEye"), camera.Eye.X, camera.Eye.Y, camera.Eye.Z);
+            gl.Uniform1(_edge.Uniform("uPersp"), persp);
             gl.Uniform1(_edge.Uniform("uCull"), settings.CullBackfaces ? 1f : 0f);
             if (settings.Solid)
             {
                 // Over the faces they outline: pass at equal depth, with a small push towards the viewer (the software bias).
-                gl.Uniform1(_edge.Uniform("uBias"), camera.EdgeDepthBias);
+                gl.Uniform1(_edge.Uniform("uBias"), camera.EdgeDepthBias); // 0 in perspective: the faces are pushed back instead
                 gl.DepthFunc(DepthFunction.Lequal);
             }
             else

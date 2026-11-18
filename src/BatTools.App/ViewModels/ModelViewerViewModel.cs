@@ -241,6 +241,8 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
         BoneInfo = HasSkeleton ? DescribeBones(_skeleton!, _skin!, value!.Mesh) : "";
         _updating = false;
         Render();
+        if (FlyMode)
+            FrameFlyCamera(); // another model: look at it
     }
 
     partial void OnSelectedAnimationChanged(AnimationItem? value)
@@ -404,6 +406,35 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
 
     private readonly ModelSceneBuilder _sceneBuilder = new();
 
+    /// <summary>Fly through the scene with a perspective camera (WASD / arrows) instead of orbiting it; GL only.</summary>
+    [ObservableProperty]
+    private bool _flyMode;
+
+    /// <summary>The fly camera; the input layer moves it in place and bumps <see cref="CameraStamp"/>.</summary>
+    public FlyCamera FlyCamera { get; } = new();
+
+    [ObservableProperty]
+    private int _cameraStamp;
+
+    partial void OnFlyModeChanged(bool value)
+    {
+        if (value)
+            FrameFlyCamera();
+    }
+
+    /// <summary>Puts the fly camera in front of the scene, looking the way the orbit view looks now.</summary>
+    private void FrameFlyCamera()
+    {
+        if (Scene is not { IsEmpty: false } scene)
+            return;
+        var orbit = new ModelCamera(new ModelViewSettings((float)Yaw, (float)Pitch, 1), scene.FitMin, scene.FitMax, scene.DepthRadius, 640, 480);
+        FlyCamera.Frame(scene.FitMin, scene.FitMax, scene.DepthRadius, orbit.ViewDirection);
+        CameraStamp++;
+    }
+
+    private void UpdateFlyScene(ModelScene scene) =>
+        FlyCamera.UpdateScene((scene.FitMin + scene.FitMax) / 2, scene.DepthRadius);
+
     private void RenderUnlessUpdating()
     {
         if (!_updating)
@@ -437,6 +468,7 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
             var scene = _sceneBuilder.Build(mesh.Vertices, mesh.Primitives, settings, textures, overlay);
             Scene = scene;
             SceneStamp = scene.Version;
+            UpdateFlyScene(scene);
         }
         else
         {

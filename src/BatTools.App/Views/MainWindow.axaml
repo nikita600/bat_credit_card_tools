@@ -371,9 +371,11 @@
               <v:ModelGlView IsVisible="{Binding UseOpenGl}" Margin="12"
                              Scene="{Binding Scene}" SceneStamp="{Binding SceneStamp}"
                              Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
+                             FlyMode="{Binding FlyMode}" Fly="{Binding FlyCamera}" CameraStamp="{Binding CameraStamp}"
                              GlFailed="{Binding GlFailed}" GlStatus="{Binding GlStatus}" />
               <v:OrbitSurface IsVisible="{Binding UseOpenGl}" Margin="12"
-                             Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}" />
+                             Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
+                               FlyMode="{Binding FlyMode}" Fly="{Binding FlyCamera}" CameraStamp="{Binding CameraStamp}" />
             </Grid>
             <GridSplitter Grid.Row="1" Height="4" ResizeDirection="Rows" HorizontalAlignment="Stretch"
                           Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
@@ -388,8 +390,11 @@
               </StackPanel>
               <StackPanel Orientation="Horizontal" Spacing="12">
                 <CheckBox Content="OpenGL" IsChecked="{Binding UseOpenGl}" IsEnabled="{Binding !GlFailed}" />
+                <CheckBox Content="Fly camera" IsChecked="{Binding FlyMode}" IsEnabled="{Binding UseOpenGl}" />
                 <TextBlock Text="{Binding GlStatus}" VerticalAlignment="Center" Opacity="0.6" TextWrapping="Wrap" />
               </StackPanel>
+              <TextBlock IsVisible="{Binding FlyMode}" Opacity="0.6" TextWrapping="Wrap"
+                         Text="Fly camera: click the view first. W A S D or arrows move, Q / E (or Page Down / Up) go down / up, Shift is four times faster, left drag looks around, the wheel moves forward / back." />
               <StackPanel Orientation="Horizontal" Spacing="12">
                 <Button Content="Export glTF…" Command="{Binding ExportGltfCommand}" />
                 <TextBlock Text="{Binding ExportStatus}" VerticalAlignment="Center" Opacity="0.8" TextWrapping="Wrap" />
@@ -464,9 +469,11 @@
                 <v:ModelGlView IsVisible="{Binding UseOpenGl}" Margin="12"
                                Scene="{Binding Scene}" SceneStamp="{Binding SceneStamp}"
                                Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
-                               GlFailed="{Binding GlFailed}" GlStatus="{Binding GlStatus}" />
+                               FlyMode="{Binding FlyMode}" Fly="{Binding FlyCamera}" CameraStamp="{Binding CameraStamp}"
+                             GlFailed="{Binding GlFailed}" GlStatus="{Binding GlStatus}" />
                 <v:OrbitSurface IsVisible="{Binding UseOpenGl}" Margin="12"
-                               Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}" />
+                               Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
+                               FlyMode="{Binding FlyMode}" Fly="{Binding FlyCamera}" CameraStamp="{Binding CameraStamp}" />
               </Grid>
               <GridSplitter Grid.Row="1" Height="4" ResizeDirection="Rows" HorizontalAlignment="Stretch"
                             Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
@@ -481,8 +488,11 @@
                   </StackPanel>
                   <StackPanel Orientation="Horizontal" Spacing="12">
                     <CheckBox Content="OpenGL" IsChecked="{Binding UseOpenGl}" IsEnabled="{Binding !GlFailed}" />
+                    <CheckBox Content="Fly camera" IsChecked="{Binding FlyMode}" IsEnabled="{Binding UseOpenGl}" />
                     <TextBlock Text="{Binding GlStatus}" VerticalAlignment="Center" Opacity="0.6" TextWrapping="Wrap" />
                   </StackPanel>
+                  <TextBlock IsVisible="{Binding FlyMode}" Opacity="0.6" TextWrapping="Wrap"
+                             Text="Fly camera: click the view first. W A S D or arrows move, Q / E (or Page Down / Up) go down / up, Shift is four times faster, left drag looks around, the wheel moves forward / back." />
                   <Grid ColumnDefinitions="90,*">
                     <TextBlock Text="Height clip" VerticalAlignment="Center" />
                     <Slider Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding ClipHeight}" />

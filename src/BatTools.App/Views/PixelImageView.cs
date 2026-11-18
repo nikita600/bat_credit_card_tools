@@ -108,7 +108,7 @@ public sealed class PixelImageView : Control
         base.OnPointerWheelChanged(e);
         if (!Orbit)
             return;
-        ViewZoom = OrbitDrag.Wheel(ViewZoom, e);
+        ViewZoom = OrbitDrag.Wheel(ViewZoom, e, OrbitDrag.MinBitmapZoom, OrbitDrag.MaxBitmapZoom);
         e.Handled = true;
     }
 

@@ -100,6 +100,12 @@ public readonly struct ModelCamera
         _screenZ.X / Scale, _screenZ.Y / Scale, _screenZ.Z / Scale,
     ];
 
+    /// <summary>Where the viewer looks, in model space: the depth row of the projection (screen z grows away from the viewer).</summary>
+    public Vector3 ViewDirection => new Vector3(_screenX.Z, _screenY.Z, _screenZ.Z) / Scale;
+
+    /// <summary>Everything the GL shaders need of this camera.</summary>
+    public CameraMatrices ToMatrices() => new(ClipMatrix(), RotationMatrix(), ViewDirection, Vector3.Zero, false, EdgeDepthBias);
+
     /// <summary>The depth bias of the software renderer's edge test (<c>0.01 * radius * scale</c>) in clip-space z units.</summary>
     public float EdgeDepthBias => 0.01f * RadiusInScreenUnits / _depthRange;
 }

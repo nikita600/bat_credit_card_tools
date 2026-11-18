@@ -11,7 +11,12 @@ internal sealed class OrbitDrag
 {
     private const double DegreesPerPixel = 0.5;
     private const double WheelZoomStep = 1.1;
-    private const double MinViewZoom = 0.25, MaxViewZoom = 4;
+
+    /// <summary>The zoom of the GL views is practically unlimited (the factor is applied to a scale in floats; 1e-3 .. 1e5 keeps that exact).</summary>
+    public const double MinGlZoom = 1e-3, MaxGlZoom = 1e5;
+
+    /// <summary>The bitmap views draw on the CPU; absurd zoom would overflow the rasteriser's integer pixel bounds.</summary>
+    public const double MinBitmapZoom = 0.05, MaxBitmapZoom = 100;
 
     private Point? _from;
     private bool _panning;
@@ -58,6 +63,6 @@ internal sealed class OrbitDrag
         e.Pointer.Capture(null);
     }
 
-    public static double Wheel(double zoom, PointerWheelEventArgs e) =>
-        Math.Clamp(zoom * Math.Pow(WheelZoomStep, e.Delta.Y), MinViewZoom, MaxViewZoom);
+    public static double Wheel(double zoom, PointerWheelEventArgs e, double min, double max) =>
+        Math.Clamp(zoom * Math.Pow(WheelZoomStep, e.Delta.Y), min, max);
 }
