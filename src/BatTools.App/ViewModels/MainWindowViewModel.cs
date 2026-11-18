@@ -3,6 +3,7 @@ using BatTools.App.Services;
 using BatTools.Formats.Disc;
 using BatTools.Formats.Pictures;
 using BatTools.Formats.Textures;
+using BatTools.Formats.Vehicles;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -197,6 +198,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             catch (InvalidDataException exception)
             {
                 return new MessageViewerViewModel(node.Path, $"Cannot read the picture: {exception.Message}");
+            }
+        }
+        if (node.Kind is NodeKind.McdSubFile && VehicleTable.IsVehicleTableName(node.Name))
+        {
+            try
+            {
+                return new VehicleTableViewerViewModel(node, VehicleTable.Read(bytes.Span));
+            }
+            catch (InvalidDataException exception)
+            {
+                return new MessageViewerViewModel(node.Path, $"Cannot read the vehicle table: {exception.Message}");
             }
         }
         return new HexViewerViewModel(node, bytes);

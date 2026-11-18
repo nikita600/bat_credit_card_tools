@@ -19,7 +19,7 @@ public static class AssetCatalogBuilder
         {
             var header = candidate.ReadHeader();
             foreach (var kind in kinds)
-                if (kind.Matches(header.Span))
+                if (kind.Matches(candidate.Node.Name, header.Span))
                     found[kind].Add(candidate.Node);
         }
 
