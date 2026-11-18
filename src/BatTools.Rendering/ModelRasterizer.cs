@@ -6,13 +6,16 @@ namespace BatTools.Rendering;
 /// <param name="YawDegrees">Turn about the vertical axis.</param>
 /// <param name="PitchDegrees">Tilt about the horizontal axis.</param>
 /// <param name="Zoom">1 = the model fits the image.</param>
+/// <param name="PanX">Shift of the model on the image, in pixels (right is positive).</param>
+/// <param name="PanY">Shift of the model on the image, in pixels (down is positive).</param>
 /// <param name="Solid">Fill the polygons (flat shaded).</param>
 /// <param name="Edges">Draw the polygon outlines.</param>
 /// <param name="CullBackfaces">Drop polygons that face away (the game's <c>NCLIP</c> test, handler flag 0x8000); off = lit from both sides.</param>
 /// <param name="Textured">Use <see cref="ModelTextures"/> when given; polygons without a sprite stay flat shaded.</param>
 /// <param name="ShowUndrawn">Also draw primitives the game never draws (handlers 0x11, 0x1A, 0x1C): a triangle when <c>v[3]</c> is 0, else a quad.</param>
 public readonly record struct ModelViewSettings(
-    float YawDegrees = 30, float PitchDegrees = 15, float Zoom = 1, bool Solid = true, bool Edges = false, bool CullBackfaces = false, bool ShowUndrawn = false, bool Textured = true);
+    float YawDegrees = 30, float PitchDegrees = 15, float Zoom = 1, bool Solid = true, bool Edges = false, bool CullBackfaces = false, bool ShowUndrawn = false, bool Textured = true,
+    float PanX = 0, float PanY = 0);
 
 /// <summary>The pixels of one sprite record (a rectangle of a texture page decoded through its palette), <c>0xAARRGGBB</c>; alpha 0 = transparent.</summary>
 public sealed record SpriteTexture(int Width, int Height, uint[] Argb);
@@ -83,7 +86,7 @@ public static class ModelRasterizer
             var z1 = -x * sinY + z * cosY;
             var y2 = y * cosP - z1 * sinP;
             var z2 = y * sinP + z1 * cosP;
-            return new Vec(width / 2f + x1 * scale, height / 2f + y2 * scale, z2 * scale);
+            return new Vec(width / 2f + settings.PanX + x1 * scale, height / 2f + settings.PanY + y2 * scale, z2 * scale);
         }
 
         var projected = new Vec[vertices.Count];

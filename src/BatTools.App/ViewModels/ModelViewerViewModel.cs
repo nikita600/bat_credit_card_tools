@@ -93,6 +93,13 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
     [ObservableProperty]
     private double _zoomFactor = 1;
 
+    /// <summary>Model shift on the image in pixels, set by dragging with the middle mouse button.</summary>
+    [ObservableProperty]
+    private double _panX;
+
+    [ObservableProperty]
+    private double _panY;
+
     [ObservableProperty]
     private bool _solid = true;
 
@@ -343,6 +350,8 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
     partial void OnYawChanged(double value) => Render();
     partial void OnPitchChanged(double value) => Render();
     partial void OnZoomFactorChanged(double value) => Render();
+    partial void OnPanXChanged(double value) => Render();
+    partial void OnPanYChanged(double value) => Render();
     partial void OnSolidChanged(bool value) => Render();
     partial void OnEdgesChanged(bool value) => Render();
     partial void OnCullBackfacesChanged(bool value) => Render();
@@ -370,7 +379,7 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
         }
 
         var overlay = BuildOverlay(mesh, out var poseNote);
-        var settings = new ModelViewSettings((float)Yaw, (float)Pitch, (float)ZoomFactor, Solid, Edges || !Solid, CullBackfaces, ShowUndrawn, Textured);
+        var settings = new ModelViewSettings((float)Yaw, (float)Pitch, (float)ZoomFactor, Solid, Edges || !Solid, CullBackfaces, ShowUndrawn, Textured, (float)PanX, (float)PanY);
         Image = new PixelImage(ImageWidth, ImageHeight, ModelRasterizer.Render(mesh, settings, ImageWidth, ImageHeight, TexturesOf(mesh), overlay));
         Details = Describe(mesh) + poseNote;
     }

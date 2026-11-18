@@ -43,11 +43,18 @@ public sealed class PixelImageView : Control
     public static readonly StyledProperty<double> ViewZoomProperty =
         AvaloniaProperty.Register<PixelImageView, double>(nameof(ViewZoom), 1, defaultBindingMode: Avalonia.Data.BindingMode.TwoWay);
 
+    public static readonly StyledProperty<double> PanXProperty =
+        AvaloniaProperty.Register<PixelImageView, double>(nameof(PanX), defaultBindingMode: Avalonia.Data.BindingMode.TwoWay);
+
+    public static readonly StyledProperty<double> PanYProperty =
+        AvaloniaProperty.Register<PixelImageView, double>(nameof(PanY), defaultBindingMode: Avalonia.Data.BindingMode.TwoWay);
+
     private const double DegreesPerPixel = 0.5;
     private const double WheelZoomStep = 1.1;
     private const double MinViewZoom = 0.25, MaxViewZoom = 4;
 
     private Point? _dragFrom;
+    private bool _panning;
 
     private static readonly IBrush CheckerLight = new SolidColorBrush(Color.FromRgb(0x5A, 0x5A, 0x5A));
     private static readonly IBrush CheckerDark = new SolidColorBrush(Color.FromRgb(0x44, 0x44, 0x44));
@@ -71,13 +78,19 @@ public sealed class PixelImageView : Control
     public bool Orbit { get => GetValue(OrbitProperty); set => SetValue(OrbitProperty, value); }
     public double Yaw { get => GetValue(YawProperty); set => SetValue(YawProperty, value); }
     public double Pitch { get => GetValue(PitchProperty); set => SetValue(PitchProperty, value); }
+    public double PanX { get => GetValue(PanXProperty); set => SetValue(PanXProperty, value); }
+    public double PanY { get => GetValue(PanYProperty); set => SetValue(PanYProperty, value); }
     public double ViewZoom { get => GetValue(ViewZoomProperty); set => SetValue(ViewZoomProperty, value); }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        if (!Orbit || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        if (!Orbit)
             return;
+        var properties = e.GetCurrentPoint(this).Properties;
+        if (!properties.IsLeftButtonPressed && !properties.IsMiddleButtonPressed)
+            return;
+        _panning = properties.IsMiddleButtonPressed;
         _dragFrom = e.GetPosition(this);
         e.Pointer.Capture(this);
         e.Handled = true;
@@ -89,6 +102,13 @@ public sealed class PixelImageView : Control
         if (_dragFrom is not { } from)
             return;
         var now = e.GetPosition(this);
+        if (_panning)
+        {
+            PanX += now.X - from.X;
+            PanY += now.Y - from.Y;
+            _dragFrom = now;
+            return;
+        }
         var yaw = Yaw + (now.X - from.X) * DegreesPerPixel;
         Yaw = yaw - Math.Floor((yaw + 180) / 360) * 360; // wrap into [-180, 180)
         Pitch = Math.Clamp(Pitch + (now.Y - from.Y) * DegreesPerPixel, -90, 90);

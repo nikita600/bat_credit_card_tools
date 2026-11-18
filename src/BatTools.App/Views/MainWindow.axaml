@@ -363,7 +363,7 @@
           <Grid Grid.Column="2" RowDefinitions="*,Auto,280">
             <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
               <v:PixelImageView Image="{Binding Image}" Zoom="1" ShowRects="False"
-                                Orbit="True" Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}"
+                                Orbit="True" Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
                                 HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
             </ScrollViewer>
             <GridSplitter Grid.Row="1" Height="4" ResizeDirection="Rows" HorizontalAlignment="Stretch"
@@ -381,7 +381,7 @@
                 <Button Content="Export glTF…" Command="{Binding ExportGltfCommand}" />
                 <TextBlock Text="{Binding ExportStatus}" VerticalAlignment="Center" Opacity="0.8" TextWrapping="Wrap" />
               </StackPanel>
-              <TextBlock Text="Drag with the left mouse button to rotate, mouse wheel to zoom." Opacity="0.6" />
+              <TextBlock Text="Left drag: rotate. Middle drag: move. Wheel: zoom." Opacity="0.6" />
               <StackPanel IsVisible="{Binding HasSkeleton}" Spacing="4">
                 <StackPanel Orientation="Horizontal" Spacing="16">
                   <CheckBox Content="Pose" IsChecked="{Binding ShowPose}" />
