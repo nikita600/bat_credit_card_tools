@@ -4,6 +4,7 @@ using BatTools.Formats.Enemies;
 using BatTools.Formats.Levels;
 using BatTools.Formats.Pictures;
 using BatTools.Formats.Sound;
+using BatTools.Formats.Text;
 using BatTools.Formats.Textures;
 using BatTools.Formats.Vehicles;
 using BatTools.Formats.World;
@@ -34,6 +35,8 @@ public static class AssetKinds
             (_, header) => BatcomputerPictures.IsPhotoForm(header)),
         new("Sound banks", "Sound banks FORM SFX0: sound parameters and SPU ADPCM samples (FRONTEND.MCD, INGAME.MCD)",
             (_, header) => SoundBanks.IsSoundForm(header)),
+        new("Text", "Localised text <LANG><kind> (ENG GER SPA ITA FRE AME JAP): zero-terminated strings of glyph numbers",
+            LocalisedText.IsTextFile),
         new("Vehicles", "Vehicle table VCFG: 20 records of 32 bytes (INGAME.MCD)", (name, _) => VehicleTable.IsVehicleTableName(name)),
         new("Enemy types", "Enemy type file NMES: action tables and animations, 48 records of 210 bytes (INGAME.MCD)",
             (name, _) => EnemyTypeFile.IsEnemyTypeName(name)),

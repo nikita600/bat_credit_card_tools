@@ -7,6 +7,7 @@ using BatTools.Formats.Enemies;
 using BatTools.Formats.Levels;
 using BatTools.Formats.Pictures;
 using BatTools.Formats.Sound;
+using BatTools.Formats.Text;
 using BatTools.Formats.Textures;
 using BatTools.Formats.Vehicles;
 using BatTools.Formats.World;
@@ -238,6 +239,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             catch (InvalidDataException exception)
             {
                 return new MessageViewerViewModel(node.Path, $"Cannot read the sound banks: {exception.Message}");
+            }
+        }
+        if (node.Kind is NodeKind.McdSubFile && LocalisedText.IsTextFile(node.Name, bytes.Span))
+        {
+            try
+            {
+                return new TextViewerViewModel(node, LocalisedText.Read(node.Name, bytes.Span));
+            }
+            catch (InvalidDataException exception)
+            {
+                return new MessageViewerViewModel(node.Path, $"Cannot read the text: {exception.Message}");
             }
         }
         if (node.Kind is NodeKind.McdSubFile && VehicleTable.IsVehicleTableName(node.Name))

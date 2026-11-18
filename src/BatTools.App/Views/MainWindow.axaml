@@ -327,6 +327,20 @@
       </DockPanel>
     </DataTemplate>
 
+    <DataTemplate DataType="vm:TextViewerViewModel">
+      <DockPanel>
+        <Border DockPanel.Dock="Top" Padding="12,8" BorderThickness="0,0,0,1"
+                BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+          <StackPanel Spacing="2">
+            <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding Summary}" Opacity="0.7" />
+            <TextBlock Text="{Binding Note}" Opacity="0.55" FontSize="12" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+        <ListBox ItemsSource="{Binding Rows}" Classes="hex" />
+      </DockPanel>
+    </DataTemplate>
+
     <DataTemplate DataType="vm:PictureViewerViewModel">
       <DockPanel>
         <Border DockPanel.Dock="Top" Padding="12,8" BorderThickness="0,0,0,1"

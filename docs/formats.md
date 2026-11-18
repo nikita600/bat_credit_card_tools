@@ -34,7 +34,7 @@ copied but not traced to a meaning, names).
 | Level descriptor `LEVDATA.BND` | `level_data.md` | **done** (viewer, Assets > Levels; found by the `LEVL` subtype) | yes | none (u16 at +0x3C is the tile page context count, not read by the code) |
 | Sound banks `SFX0` | `text_and_sound.md` | entry table **done** (viewer, Assets > Sound banks); playback needs an SPU ADPCM decoder, standard | yes | none for the entries |
 | Music / XA / STR | `misc_forms_and_raw.md` (standard PS1 formats) | via standard decoders | no | XA files interleave 16 (`XA00/01`) or 8 (`XACDDA`, `XAEXT1/2`) channels; read raw 2336-byte sectors from the image |
-| Localised text | `text_and_sound.md` | yes | yes | bytes are glyph numbers of font set `f` (no encoding table); control codes `\n`, tab, `|0..3`, `|<button>` documented. Showing them as Unicode needs a hand-made glyph map |
+| Localised text | `text_and_sound.md` | **done** as raw glyph bytes (viewer, Assets > Text; ASCII shown, other bytes as `<XX>`) | yes | bytes are glyph numbers of font set `f` (no encoding table); control codes `\n`, tab, `|0..3`, `|<button>` documented. Showing them as Unicode needs a hand-made glyph map |
 | DEMO | `misc_forms_and_raw.md` | **done** (viewer, Assets > Demos; found by file name) | yes | none (demo scene table lives in the EXE) |
 | Memory card save, save slot | `memory_card.md`, `save_slot.md` | yes | yes (checksums known) | names of abilities and gadgets; `Var` indices used only by map scripts have no fixed meaning; option byte 0x12DF is the brightness |
 
