@@ -30,7 +30,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private readonly IWindowServices _window;
     private DiscImageFiles? _image;
     private int _selectionVersion;
-    private (IReadOnlyList<int>? Flags, string? Note, SineTable? Sine)? _exeData;
+    private (IReadOnlyList<int>? Flags, string? Note, SineTable? Sine, ExeInfo? Exe)? _exeData;
     private IReadOnlyList<TextureFormEntry>? _discTextureForms;
 
     public MainWindowViewModel(IWindowServices window) => _window = window;
@@ -183,14 +183,16 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             var files = _image;
-            var (bytes, textures) = await Task.Run(() =>
+            var (bytes, textures, mapTextures) = await Task.Run(() =>
             {
                 var content = node.ReadContent();
-                return (content, files is not null ? LoadModelTextures(files, node, content) : null);
+                return files is null
+                    ? (content, null, null)
+                    : (content, LoadModelTextures(files, node, content), LoadMapTextures(files, node, content));
             });
             if (version == _selectionVersion)
             {
-                var viewer = CreateViewer(node, bytes, textures);
+                var viewer = CreateViewer(node, bytes, textures, mapTextures);
                 if (viewer is ModelViewerViewModel models)
                     models.PickSavePath = name => _window.PickSaveFileAsync("Export glTF", name, "glb", "Binary glTF (*.glb)");
                 Viewer = viewer;
@@ -204,7 +206,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Picks the viewer for a node by its content; the hex dump is the fallback.</summary>
-    private static ViewerViewModel CreateViewer(TreeNodeViewModel node, ReadOnlyMemory<byte> bytes, ModelTextureSet? modelTextures = null)
+    private static ViewerViewModel CreateViewer(TreeNodeViewModel node, ReadOnlyMemory<byte> bytes, ModelTextureSet? modelTextures = null, MapTextureSet? mapTextures = null)
     {
         if (node.Kind is NodeKind.File or NodeKind.McdSubFile or NodeKind.IffForm && TexturePageSet.IsTextureForm(bytes.Span))
         {
@@ -288,7 +290,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             try
             {
-                return new MapViewerViewModel(node, MapPiece.Read(bytes.Span), bytes.Length);
+                return new MapViewerViewModel(node, MapPiece.Read(bytes.Span), bytes.Length, mapTextures);
             }
             catch (InvalidDataException exception)
             {
@@ -382,9 +384,25 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             return null;
         try
         {
-            var (flags, note, sine) = _exeData ??= ReadExeData(files);
+            var (flags, note, sine, _) = _exeData ??= ReadExeData(files);
             return ModelTextureLoader.Load(files, node.Path, ModelForm.Read(bytes.Span), flags, note, sine,
                 () => _discTextureForms ??= ModelTextureLoader.ScanDisc(files));
+        }
+        catch (Exception exception) when (exception is InvalidDataException or IOException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Tile page candidates of a map piece (null for anything else). Runs on a worker thread; failures only mean "no textures".</summary>
+    private MapTextureSet? LoadMapTextures(IGameFiles files, TreeNodeViewModel node, ReadOnlyMemory<byte> bytes)
+    {
+        if (node.Kind is not (NodeKind.File or NodeKind.McdSubFile) || !MapPiece.IsMapForm(bytes.Span))
+            return null;
+        try
+        {
+            var (_, note, _, exe) = _exeData ??= ReadExeData(files);
+            return MapTextureLoader.Load(files, node.Path, MapPiece.Read(bytes.Span), exe, note);
         }
         catch (Exception exception) when (exception is InvalidDataException or IOException)
         {
@@ -396,19 +414,19 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     /// What the model viewer takes from the disc's EXE: the uv flags of the render command table (without them triangles and mirrored
     /// quads are drawn with flags 0) and the sine table (without it poses use a computed one that differs in 41 of 4096 entries).
     /// </summary>
-    private static (IReadOnlyList<int>? Flags, string? Note, SineTable? Sine) ReadExeData(IGameFiles files)
+    private static (IReadOnlyList<int>? Flags, string? Note, SineTable? Sine, ExeInfo? Exe) ReadExeData(IGameFiles files)
     {
         var path = files.EnumeratePaths().FirstOrDefault(p => !p.Contains('/') && p.StartsWith("SLUS_", StringComparison.OrdinalIgnoreCase));
         if (path is null)
-            return (null, "no SLUS_* executable on the disc: uv flags (triangle rotation, mirrored quads) assumed 0, sine table computed", null);
+            return (null, "no SLUS_* executable on the disc: uv flags (triangle rotation, mirrored quads) assumed 0, sine table computed", null, null);
         try
         {
             var exe = ExeInfo.Parse(files.ReadAll(path).Span);
-            return (ModelTextureLoader.UvFlagsOf(exe), null, exe.SineTable);
+            return (ModelTextureLoader.UvFlagsOf(exe), null, exe.SineTable, exe);
         }
         catch (InvalidDataException exception)
         {
-            return (null, $"{exception.Message} Uv flags assumed 0, sine table computed.", null);
+            return (null, $"{exception.Message} Uv flags assumed 0, sine table computed.", null, null);
         }
     }
 

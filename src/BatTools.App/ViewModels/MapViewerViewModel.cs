@@ -1,24 +1,147 @@
 using System.Text;
+using BatTools.App.Services;
 using BatTools.Formats.Maps;
+using BatTools.Formats.Models;
+using BatTools.Rendering;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BatTools.App.ViewModels;
 
 /// <summary>
-/// Viewer for a map piece <c>MAP0</c>: the 64 x 64 cells seen from above (x to the right, z down), coloured by a chosen
-/// byte of the cell record, and the header counts. The geometry (vertices, primitives) is not drawn yet.
+/// Viewer for a map piece <c>MAP0</c> (a piece of the city or of a building interior). Two views: the geometry (vertices and render
+/// commands) drawn by the software rasteriser, textured from the tile pages (<c>*_TPAGE.MCD</c>) of the piece's texture keys and
+/// turned with the mouse like a model; and the 64 x 64 cells seen from above (x to the right, z down), coloured by a chosen byte of the
+/// cell record. Lighting is not applied (the game tints polygons with the light colours of the piece), so surfaces are flat shaded.
 /// </summary>
 public sealed partial class MapViewerViewModel : ViewerViewModel
 {
-    private readonly MapPiece _map;
+    public const int ImageWidth = 800;
+    public const int ImageHeight = 600;
 
-    public MapViewerViewModel(TreeNodeViewModel node, MapPiece map, int fileSize)
+    private readonly MapPiece _map;
+    private readonly MapTextureSet? _textures;
+    private readonly IReadOnlyList<ModelPrimitive> _primitives;
+    private readonly Dictionary<MapTextureSource, ModelTextures> _renderTextures = [];
+
+    public MapViewerViewModel(TreeNodeViewModel node, MapPiece map, int fileSize, MapTextureSet? textures = null)
     {
         _map = map;
+        _textures = textures;
+        _primitives = map.ResolvedPrimitives(textures?.HandlerFlags);
         Title = node.Path;
         Summary = $"Map piece · 64 x 64 cells of 512 units · MAP0 chunk {map.ChunkSize} bytes · file {fileSize} bytes";
         Details = Describe(map);
+        TextureNotes = textures is null ? "" : string.Join('\n', textures.Sources.Select(s => s.Note).Append(textures.ExeNote ?? "").Where(n => n.Length > 0));
+        Sources = textures?.Sources ?? [];
+        HasTextures = Sources.Any(s => s.Pages.Any(p => p is { Count: > 0 }));
+        _selectedSource = Sources.FirstOrDefault();
+        _textured = HasTextures;
         _image = Render();
+        (_fit, _minHeight, _maxHeight) = FrameOf(map.MeshVertices);
+        _image3D = Render3D();
+    }
+
+    private readonly ModelVertex[] _fit;
+    private readonly short _minHeight, _maxHeight;
+
+    /// <summary>
+    /// Frame of the piece: single stray vertices far from the rest (a few polygons of a piece float far outside it) would shrink the view,
+    /// so the frame is the 0.5 % .. 99.5 % range of every axis. Also returns the height range for the clip slider.
+    /// </summary>
+    private static (ModelVertex[] Fit, short Min, short Max) FrameOf(IReadOnlyList<ModelVertex> vertices)
+    {
+        if (vertices.Count == 0)
+            return ([], 0, 0);
+        static short Pick(short[] sorted, double fraction) => sorted[Math.Clamp((int)(fraction * (sorted.Length - 1)), 0, sorted.Length - 1)];
+        var x = vertices.Select(v => v.X).Order().ToArray();
+        var y = vertices.Select(v => v.Y).Order().ToArray();
+        var z = vertices.Select(v => v.Z).Order().ToArray();
+        var low = new ModelVertex(Pick(x, 0.005), Pick(y, 0.005), Pick(z, 0.005));
+        var high = new ModelVertex(Pick(x, 0.995), Pick(y, 0.995), Pick(z, 0.995));
+        return ([low, high], low.Y, high.Y);
+    }
+
+    /// <summary>The tile page archives that can supply the textures of this piece (exteriors: one per day).</summary>
+    public IReadOnlyList<MapTextureSource> Sources { get; }
+
+    public bool HasTextures { get; }
+    public bool HasSeveralSources => Sources.Count > 1;
+    public string TextureNotes { get; }
+    public bool HasTextureNotes => TextureNotes.Length > 0;
+
+    [ObservableProperty]
+    private MapTextureSource? _selectedSource;
+
+    [ObservableProperty]
+    private PixelImage? _image3D;
+
+    [ObservableProperty]
+    private double _yaw = 30;
+
+    [ObservableProperty]
+    private double _pitch = 35;
+
+    [ObservableProperty]
+    private double _zoomFactor = 1;
+
+    [ObservableProperty]
+    private double _panX;
+
+    [ObservableProperty]
+    private double _panY;
+
+    [ObservableProperty]
+    private bool _solid = true;
+
+    [ObservableProperty]
+    private bool _edges;
+
+    [ObservableProperty]
+    private bool _textured;
+
+    [ObservableProperty]
+    private bool _cullBackfaces;
+
+    [ObservableProperty]
+    private bool _showUndrawn;
+
+    /// <summary>Height clip, 1 = everything; lower values hide polygons that lie wholly above (ceilings and roofs of interiors).</summary>
+    [ObservableProperty]
+    private double _clipHeight = 1;
+
+    partial void OnClipHeightChanged(double value) => Image3D = Render3D();
+    partial void OnSelectedSourceChanged(MapTextureSource? value) => Image3D = Render3D();
+    partial void OnYawChanged(double value) => Image3D = Render3D();
+    partial void OnPitchChanged(double value) => Image3D = Render3D();
+    partial void OnZoomFactorChanged(double value) => Image3D = Render3D();
+    partial void OnPanXChanged(double value) => Image3D = Render3D();
+    partial void OnPanYChanged(double value) => Image3D = Render3D();
+    partial void OnSolidChanged(bool value) => Image3D = Render3D();
+    partial void OnEdgesChanged(bool value) => Image3D = Render3D();
+    partial void OnTexturedChanged(bool value) => Image3D = Render3D();
+    partial void OnCullBackfacesChanged(bool value) => Image3D = Render3D();
+    partial void OnShowUndrawnChanged(bool value) => Image3D = Render3D();
+
+    private PixelImage Render3D()
+    {
+        var settings = new ModelViewSettings((float)Yaw, (float)Pitch, (float)ZoomFactor, Solid, Edges || !Solid, CullBackfaces, ShowUndrawn, Textured,
+            (float)PanX, (float)PanY, ClipHeight >= 0.999 ? null : _minHeight + (float)ClipHeight * (_maxHeight - _minHeight));
+        return new PixelImage(ImageWidth, ImageHeight,
+            ModelRasterizer.Render(_map.MeshVertices, _primitives, settings, ImageWidth, ImageHeight, TexturesOf(SelectedSource), new ModelOverlay(Fit: _fit)));
+    }
+
+    /// <summary>The render-side textures of a source: uv table 0..5 = texture key 0..5 of the piece; the uv flags come from the EXE (null = 0).</summary>
+    private ModelTextures? TexturesOf(MapTextureSource? source)
+    {
+        if (source is null)
+            return null;
+        if (!_renderTextures.TryGetValue(source, out var textures))
+        {
+            IReadOnlyList<SpriteTexture?> Table(int k) => source.Pages[k] ?? [];
+            textures = new ModelTextures(Table(0), _textures?.UvFlags, Enumerable.Range(1, 5).Select(Table).ToList());
+            _renderTextures[source] = textures;
+        }
+        return textures;
     }
 
     public string Title { get; }

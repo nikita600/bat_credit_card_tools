@@ -42,6 +42,9 @@ earlier steps.
 ## M5: maps and levels
 - [ ] World grid view (`CMAP` with minimap symbols and `TINT` colours), map pieces, tile pages; level descriptor panel (fog,
   start position, music, background layer flags, texture records).
+- [x] Map piece geometry viewer (Assets > Map pieces, tab 3D): vertices and render commands of every `MAP0` of the interiors (`I?_CHUNK.MCD`)
+  and the exterior (`E?_CHUNK.MCD`), textured from the tile pages; height clip for ceilings and roofs.
+- [ ] Whole district view: place the pieces by the `CMAP` world grid (interiors and exteriors), light colours and `TINT`.
 - [ ] Cell overlay: camera mode, zone, collision kind, floor / ceiling heights, script trigger zone.
 - [ ] Markers for enemies, pickups, 3D objects, lights, lifts, path nodes and fixed camera views; camera fly-through.
 - [ ] Map script disassembler (130 opcodes), enemy type (`NMES`) table view, texture animation and light records.

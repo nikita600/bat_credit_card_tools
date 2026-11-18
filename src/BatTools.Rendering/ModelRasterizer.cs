@@ -12,10 +12,11 @@ namespace BatTools.Rendering;
 /// <param name="Edges">Draw the polygon outlines.</param>
 /// <param name="CullBackfaces">Drop polygons that face away (the game's <c>NCLIP</c> test, handler flag 0x8000); off = lit from both sides.</param>
 /// <param name="Textured">Use <see cref="ModelTextures"/> when given; polygons without a sprite stay flat shaded.</param>
+/// <param name="ClipAbove">Hide polygons whose vertices all lie above this height in file units (y of the file grows upwards on screen); null = show all. For roofs and ceilings.</param>
 /// <param name="ShowUndrawn">Also draw primitives the game never draws (handlers 0x11, 0x1A, 0x1C): a triangle when <c>v[3]</c> is 0, else a quad.</param>
 public readonly record struct ModelViewSettings(
     float YawDegrees = 30, float PitchDegrees = 15, float Zoom = 1, bool Solid = true, bool Edges = false, bool CullBackfaces = false, bool ShowUndrawn = false, bool Textured = true,
-    float PanX = 0, float PanY = 0);
+    float PanX = 0, float PanY = 0, float? ClipAbove = null);
 
 /// <summary>The pixels of one sprite record (a rectangle of a texture page decoded through its palette), <c>0xAARRGGBB</c>; alpha 0 = transparent.</summary>
 public sealed record SpriteTexture(int Width, int Height, uint[] Argb);
@@ -23,9 +24,15 @@ public sealed record SpriteTexture(int Width, int Height, uint[] Argb);
 /// <summary>
 /// Textures of a model: <paramref name="Sprites"/> is the sprite table of its texture set (index = uv index of a primitive; null =
 /// not available) and <paramref name="UvFlags"/> the handler flags per handler number (0x71 entries, only for handlers that read them;
-/// null = all 0).
+/// null = all 0). <paramref name="MorePages"/> are the sprite tables of the uv pages 1, 2, ... (a map piece has up to six, a model only page 0).
 /// </summary>
-public sealed record ModelTextures(IReadOnlyList<SpriteTexture?> Sprites, IReadOnlyList<int>? UvFlags = null);
+public sealed record ModelTextures(
+    IReadOnlyList<SpriteTexture?> Sprites, IReadOnlyList<int>? UvFlags = null, IReadOnlyList<IReadOnlyList<SpriteTexture?>>? MorePages = null)
+{
+    /// <summary>The sprite table of a uv page, null when there is none.</summary>
+    public IReadOnlyList<SpriteTexture?>? Page(int page) =>
+        page == 0 ? Sprites : MorePages is { } more && page - 1 < more.Count ? more[page - 1] : null;
+}
 
 /// <summary>A bone drawn as a line between two joints, in vertex units of the posed model.</summary>
 public readonly record struct SkeletonLine((int X, int Y, int Z) From, (int X, int Y, int Z) To, uint Colour);
@@ -51,9 +58,15 @@ public static class ModelRasterizer
     private const uint EdgeColour = 0xFF00E0FF;
 
     public static uint[] Render(
-        ModelMesh mesh, ModelViewSettings settings, int width, int height, ModelTextures? textures = null, ModelOverlay? overlay = null)
+        ModelMesh mesh, ModelViewSettings settings, int width, int height, ModelTextures? textures = null, ModelOverlay? overlay = null) =>
+        Render(mesh.Vertices, mesh.Primitives, settings, width, height, textures, overlay);
+
+    /// <summary>The same for any list of vertices and render commands, e.g. the geometry of a map piece.</summary>
+    public static uint[] Render(
+        IReadOnlyList<ModelVertex> meshVertices, IReadOnlyList<ModelPrimitive> primitives, ModelViewSettings settings, int width, int height,
+        ModelTextures? textures = null, ModelOverlay? overlay = null)
     {
-        var vertices = overlay?.Vertices is { } posed && posed.Count == mesh.Vertices.Count ? posed : mesh.Vertices;
+        var vertices = overlay?.Vertices is { } posed && posed.Count == meshVertices.Count ? posed : meshVertices;
         var colours = overlay?.VertexColours is { } vc && vc.Count == vertices.Count ? vc : null;
         var pixels = new uint[width * height];
         Array.Fill(pixels, Background);
@@ -105,11 +118,19 @@ public static class ModelRasterizer
         Array.Fill(depth, float.PositiveInfinity);
         Span<Vec> poly = stackalloc Vec[4];
 
+        bool[]? high = null;
+        if (settings.ClipAbove is { } clip)
+        {
+            high = new bool[vertices.Count];
+            for (var i = 0; i < high.Length; i++)
+                high[i] = vertices[i].Y > clip;
+        }
+
         if (settings.Solid)
         {
-            foreach (var primitive in mesh.Primitives)
+            foreach (var primitive in primitives)
             {
-                if (!TryGather(primitive, projected, settings.ShowUndrawn, poly, out var count))
+                if (!TryGather(primitive, projected, settings.ShowUndrawn, poly, out var count) || IsClipped(primitive, count, high))
                     continue;
                 var sprite = settings.Textured && colours is null ? AssignUv(primitive, count, textures, poly) : null;
                 for (var t = 1; t + 1 < count; t++)
@@ -132,9 +153,9 @@ public static class ModelRasterizer
         {
             // In solid mode the lines are depth tested (with a small bias); in pure wireframe nothing is hidden.
             var bias = settings.Solid ? 0.01f * radius * scale : float.PositiveInfinity;
-            foreach (var primitive in mesh.Primitives)
+            foreach (var primitive in primitives)
             {
-                if (!TryGather(primitive, projected, settings.ShowUndrawn, poly, out var count))
+                if (!TryGather(primitive, projected, settings.ShowUndrawn, poly, out var count) || IsClipped(primitive, count, high))
                     continue;
                 if (settings.CullBackfaces && Facing(poly[0], poly[1], poly[2]) > 0)
                     continue;
@@ -156,6 +177,18 @@ public static class ModelRasterizer
             }
         }
         return pixels;
+    }
+
+    /// <summary>True when every vertex of the primitive is above the clip height (<paramref name="high"/> marks those vertices).</summary>
+    private static bool IsClipped(ModelPrimitive p, int count, bool[]? high)
+    {
+        if (high is null)
+            return false;
+        Span<int> index = [p.V0, p.V1, p.V2, p.Vertex3];
+        for (var i = 0; i < count; i++)
+            if (!high[index[i]])
+                return false;
+        return true;
     }
 
     private static void DrawJoint(uint[] pixels, int width, int height, Vec at)
@@ -195,11 +228,11 @@ public static class ModelRasterizer
 
     /// <summary>
     /// Gives the polygon vertices their sprite coordinates (0..1) and returns the sprite, or null when the primitive has none
-    /// (no table, uv index past the table, a page other than 0, a sprite that could not be decoded).
+    /// (no table, uv index past the table, a page without a table, a sprite that could not be decoded).
     /// </summary>
     private static SpriteTexture? AssignUv(ModelPrimitive p, int count, ModelTextures? textures, Span<Vec> poly)
     {
-        if (textures is null || p.UvPage != 0 || p.UvIndex >= textures.Sprites.Count || textures.Sprites[p.UvIndex] is not { } sprite)
+        if (textures?.Page(p.UvPage) is not { } sprites || p.UvIndex >= sprites.Count || sprites[p.UvIndex] is not { } sprite)
             return null;
         var flags = textures.UvFlags is { } table && p.EffectiveHandler < table.Count ? table[p.EffectiveHandler] : 0;
         var corners = ModelUv.CornersFor(count == 4 ? PrimitiveShape.Quad : PrimitiveShape.Triangle, flags);

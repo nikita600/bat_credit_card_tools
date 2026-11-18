@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using BatTools.Formats.Containers;
+using BatTools.Formats.Models;
 
 namespace BatTools.Formats.Maps;
 
@@ -42,12 +43,15 @@ public readonly record struct MapTextureKey(ushort Key, ushort Extra)
     public bool IsUsed => Key != 0xFFFF;
     public bool Is4Bit => (Key & 0x8000) != 0;
     public int PageNumber => Key & 0x7FFF;
+
+    /// <summary>Sub file name of the tile page in <c>*_TPAGE.MCD</c>: <c>"00"</c> and two upper case hex digits (<c>Map_Textures_Setup</c>).</summary>
+    public string PageName => "00" + (PageNumber & 0xFF).ToString("X2");
 }
 
 /// <summary>
 /// A map piece <c>FORM 0000</c> with a <c>MAP0</c> chunk: header (0x84 bytes), tables and the 64 x 64 cell table
 /// (see <c>docs/file_formats/maps_and_levels.md</c>). The source bytes are kept, so <see cref="Write"/> reproduces the file;
-/// only the cell records are parsed so far, the other tables are left as they are.
+/// the cell records, vertices, primitive records and texture animation records are parsed; the other tables are left as they are.
 /// </summary>
 public sealed class MapPiece
 {
@@ -60,19 +64,61 @@ public sealed class MapPiece
     private readonly byte[] _source;
     private readonly int _chunkStart;
 
-    private MapPiece(byte[] source, int chunkStart, int chunkSize, IReadOnlyList<MapCell> cells)
+    private MapPiece(byte[] source, int chunkStart, int chunkSize, IReadOnlyList<MapCell> cells,
+        IReadOnlyList<ModelVertex> meshVertices, IReadOnlyList<ModelPrimitive> meshPrimitives, IReadOnlyList<ushort> animationUv)
     {
         _source = source;
         _chunkStart = chunkStart;
         ChunkSize = chunkSize;
         Cells = cells;
+        MeshVertices = meshVertices;
+        MeshPrimitives = meshPrimitives;
+        AnimationUv = animationUv;
     }
+
+    /// <summary>
+    /// The vertices in the layout of a model: the pairs at <c>H+0x04</c> are <c>(x, y)</c> (y is the vertical axis, 0..~9000) and the
+    /// array at <c>H+0x08</c> is <c>z</c> (the research document calls it "heights"; its range equals that of x, about +-16384, so it is
+    /// the second ground axis). x and z are relative to the middle of the piece.
+    /// </summary>
+    public IReadOnlyList<ModelVertex> MeshVertices { get; }
+
+    /// <summary>The 12-byte render commands of <c>H+0x0C</c> in file order (many short lists; the last record is a never drawn terminator).</summary>
+    public IReadOnlyList<ModelPrimitive> MeshPrimitives { get; }
+
+    /// <summary>
+    /// The <c>cur</c> field (+6) of every texture animation record (<c>H+0x40</c>): the uv reference a polygon with the handler flag
+    /// <c>0x1000</c> uses instead of its own (<c>Render_GetUv</c>); equal to <c>base</c> in all files.
+    /// </summary>
+    public IReadOnlyList<ushort> AnimationUv { get; }
 
     /// <summary>Size of the <c>MAP0</c> payload.</summary>
     public int ChunkSize { get; }
 
     /// <summary>The 4096 cells, index <c>row * 64 + column</c> (column = x / 512, row = z / 512).</summary>
     public IReadOnlyList<MapCell> Cells { get; }
+
+    /// <summary>
+    /// <see cref="MeshPrimitives"/> with the uv reference of every polygon whose handler has the flag <c>0x1000</c> replaced by the
+    /// <c>cur</c> field of the texture animation record it names (<c>Render_GetUv</c>). A number past the animation table is a data
+    /// error of the disc (one polygon in <c>ID_CHUNK.MCD</c>) and keeps its plain uv reference, as the research document advises.
+    /// </summary>
+    /// <param name="handlerFlags">Flags of the render command table per handler number (from the EXE); null = no resolving.</param>
+    public IReadOnlyList<ModelPrimitive> ResolvedPrimitives(IReadOnlyList<int>? handlerFlags)
+    {
+        if (handlerFlags is null || AnimationUv.Count == 0)
+            return MeshPrimitives;
+        var result = new ModelPrimitive[MeshPrimitives.Count];
+        for (var i = 0; i < result.Length; i++)
+        {
+            var p = MeshPrimitives[i];
+            var handler = p.EffectiveHandler;
+            result[i] = handler < handlerFlags.Count && (handlerFlags[handler] & 0x1000) != 0 && p.Uv < AnimationUv.Count
+                ? p with { Uv = AnimationUv[p.Uv] }
+                : p;
+        }
+        return result;
+    }
 
     public MapCell Cell(int column, int row) => Cells[row * GridSide + column];
 
@@ -123,10 +169,67 @@ public sealed class MapPiece
         if (cellsOffset + (long)CellTableSize > chunk.Size)
             throw new InvalidDataException($"MAP0: cell table at H+0x{cellsOffset:X} runs past the chunk ({chunk.Size} bytes).");
 
+        var vertices = ReadVertices(payload);
+        var primitives = ReadPrimitives(payload);
+        var animationUv = ReadAnimationUv(payload);
+
         var cells = new MapCell[GridSide * GridSide];
         for (var i = 0; i < cells.Length; i++)
             cells[i] = new MapCell(payload.Slice((int)cellsOffset + i * MapCell.Size, MapCell.Size).ToArray());
-        return new MapPiece(data.ToArray(), chunk.DataOffset, chunk.Size, cells);
+        return new MapPiece(data.ToArray(), chunk.DataOffset, chunk.Size, cells, vertices, primitives, animationUv);
+    }
+
+    private static ModelVertex[] ReadVertices(ReadOnlySpan<byte> payload)
+    {
+        var count = BinaryPrimitives.ReadUInt16LittleEndian(payload[0x4C..]);
+        if (count == 0)
+            return [];
+        var xy = (long)BinaryPrimitives.ReadUInt32LittleEndian(payload[0x04..]);
+        var z = (long)BinaryPrimitives.ReadUInt32LittleEndian(payload[0x08..]);
+        if (xy + count * 4L > payload.Length || z + count * 2L > payload.Length)
+            throw new InvalidDataException($"MAP0: {count} vertices at H+0x{xy:X} / H+0x{z:X} run past the chunk ({payload.Length} bytes).");
+        var result = new ModelVertex[count];
+        for (var i = 0; i < count; i++)
+            result[i] = new ModelVertex(
+                BinaryPrimitives.ReadInt16LittleEndian(payload[(int)(xy + i * 4L)..]),
+                BinaryPrimitives.ReadInt16LittleEndian(payload[(int)(xy + i * 4L + 2)..]),
+                BinaryPrimitives.ReadInt16LittleEndian(payload[(int)(z + i * 2L)..]));
+        return result;
+    }
+
+    private static ModelPrimitive[] ReadPrimitives(ReadOnlySpan<byte> payload)
+    {
+        var count = BinaryPrimitives.ReadUInt16LittleEndian(payload[0x4E..]);
+        if (count == 0)
+            return [];
+        var at = (long)BinaryPrimitives.ReadUInt32LittleEndian(payload[0x0C..]);
+        if (at + count * (long)ModelPrimitive.Size > payload.Length)
+            throw new InvalidDataException($"MAP0: {count} primitive records at H+0x{at:X} run past the chunk ({payload.Length} bytes).");
+        var result = new ModelPrimitive[count];
+        for (var i = 0; i < count; i++)
+        {
+            var r = payload[(int)(at + i * (long)ModelPrimitive.Size)..];
+            result[i] = new ModelPrimitive(
+                BinaryPrimitives.ReadUInt16LittleEndian(r), BinaryPrimitives.ReadUInt16LittleEndian(r[2..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(r[4..]), BinaryPrimitives.ReadUInt16LittleEndian(r[6..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(r[8..]), r[10], r[11]);
+        }
+        return result;
+    }
+
+    private static ushort[] ReadAnimationUv(ReadOnlySpan<byte> payload)
+    {
+        const int recordSize = 12;
+        var count = BinaryPrimitives.ReadUInt16LittleEndian(payload[0x62..]);
+        if (count == 0)
+            return [];
+        var at = HeaderSize + (long)BinaryPrimitives.ReadUInt32LittleEndian(payload[0x40..]); // offset relative to the body
+        if (at + count * (long)recordSize > payload.Length)
+            throw new InvalidDataException($"MAP0: {count} texture animation records at H+0x{at:X} run past the chunk ({payload.Length} bytes).");
+        var result = new ushort[count];
+        for (var i = 0; i < count; i++)
+            result[i] = BinaryPrimitives.ReadUInt16LittleEndian(payload[(int)(at + i * (long)recordSize + 6)..]);
+        return result;
     }
 
     /// <summary>The file with the (possibly edited) cell bytes; equals the input of <see cref="Read"/> when nothing changed.</summary>

@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:BatTools.App.ViewModels"
         xmlns:v="using:BatTools.App.Views"
+        xmlns:svc="using:BatTools.App.Services"
         x:Class="BatTools.App.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="{Binding Title}" Width="1200" Height="760" MinWidth="640" MinHeight="400">
@@ -439,22 +440,66 @@
             <TextBlock Text="{Binding Summary}" Opacity="0.7" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
-        <SelectableTextBlock DockPanel.Dock="Right" Text="{Binding Details}" Classes="mono" Margin="12" MinWidth="320" />
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="12,8">
-          <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode}" MinWidth="180" />
-          <ComboBox ItemsSource="{Binding Zooms}" SelectedItem="{Binding Zoom}" MinWidth="70">
-            <ComboBox.ItemTemplate>
-              <DataTemplate x:DataType="x:Int32">
-                <TextBlock Text="{Binding StringFormat='{}{0}x'}" />
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
-        </StackPanel>
-        <TextBlock DockPanel.Dock="Top" Text="{Binding Legend}" Opacity="0.7" Margin="12,0,12,6" TextWrapping="Wrap" />
-        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-          <v:PixelImageView Image="{Binding Image}" Zoom="{Binding Zoom}" ShowRects="False"
-                            HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
-        </ScrollViewer>
+        <TabControl>
+          <TabItem Header="3D">
+            <Grid RowDefinitions="*,Auto,240">
+              <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                <v:PixelImageView Image="{Binding Image3D}" Zoom="1" ShowRects="False"
+                                  Orbit="True" Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
+                                  HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
+              </ScrollViewer>
+              <GridSplitter Grid.Row="1" Height="4" ResizeDirection="Rows" HorizontalAlignment="Stretch"
+                            Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
+              <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="12,8" Spacing="4">
+                  <StackPanel Orientation="Horizontal" Spacing="16">
+                    <CheckBox Content="Solid" IsChecked="{Binding Solid}" />
+                    <CheckBox Content="Edges" IsChecked="{Binding Edges}" />
+                    <CheckBox Content="Textures" IsChecked="{Binding Textured}" IsEnabled="{Binding HasTextures}" />
+                    <CheckBox Content="Cull back faces" IsChecked="{Binding CullBackfaces}" />
+                    <CheckBox Content="Show undrawn (handlers 0x11, 0x1A, 0x1C)" IsChecked="{Binding ShowUndrawn}" />
+                  </StackPanel>
+                  <Grid ColumnDefinitions="90,*">
+                    <TextBlock Text="Height clip" VerticalAlignment="Center" />
+                    <Slider Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding ClipHeight}" />
+                  </Grid>
+                  <StackPanel Orientation="Horizontal" Spacing="12" IsVisible="{Binding HasSeveralSources}">
+                    <TextBlock Text="Tile pages" VerticalAlignment="Center" />
+                    <ComboBox ItemsSource="{Binding Sources}" SelectedItem="{Binding SelectedSource}" MinWidth="180">
+                      <ComboBox.ItemTemplate>
+                        <DataTemplate DataType="svc:MapTextureSource">
+                          <TextBlock Text="{Binding Name}" Classes="mono" />
+                        </DataTemplate>
+                      </ComboBox.ItemTemplate>
+                    </ComboBox>
+                  </StackPanel>
+                  <TextBlock Text="Left drag: rotate. Middle drag: move. Wheel: zoom. Surfaces are flat shaded; the light colours of the game are not applied." Opacity="0.6" TextWrapping="Wrap" />
+                  <SelectableTextBlock Text="{Binding TextureNotes}" IsVisible="{Binding HasTextureNotes}" Classes="mono" Opacity="0.8" />
+                </StackPanel>
+              </ScrollViewer>
+            </Grid>
+          </TabItem>
+          <TabItem Header="Cells">
+            <DockPanel>
+              <SelectableTextBlock DockPanel.Dock="Right" Text="{Binding Details}" Classes="mono" Margin="12" MinWidth="320" />
+              <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="12,8">
+                <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode}" MinWidth="180" />
+                <ComboBox ItemsSource="{Binding Zooms}" SelectedItem="{Binding Zoom}" MinWidth="70">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="x:Int32">
+                      <TextBlock Text="{Binding StringFormat='{}{0}x'}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+              <TextBlock DockPanel.Dock="Top" Text="{Binding Legend}" Opacity="0.7" Margin="12,0,12,6" TextWrapping="Wrap" />
+              <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                <v:PixelImageView Image="{Binding Image}" Zoom="{Binding Zoom}" ShowRects="False"
+                                  HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
+              </ScrollViewer>
+            </DockPanel>
+          </TabItem>
+        </TabControl>
       </DockPanel>
     </DataTemplate>
 
