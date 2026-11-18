@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using BatTools.App.Services;
 using BatTools.Formats.Disc;
+using BatTools.Formats.Enemies;
 using BatTools.Formats.Pictures;
 using BatTools.Formats.Textures;
 using BatTools.Formats.Vehicles;
@@ -209,6 +210,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             catch (InvalidDataException exception)
             {
                 return new MessageViewerViewModel(node.Path, $"Cannot read the vehicle table: {exception.Message}");
+            }
+        }
+        if (node.Kind is NodeKind.McdSubFile && EnemyTypeFile.IsEnemyTypeName(node.Name))
+        {
+            try
+            {
+                return new EnemyTypeViewerViewModel(node, EnemyTypeFile.Read(bytes.Span));
+            }
+            catch (InvalidDataException exception)
+            {
+                return new MessageViewerViewModel(node.Path, $"Cannot read the enemy type file: {exception.Message}");
             }
         }
         return new HexViewerViewModel(node, bytes);
