@@ -15,8 +15,12 @@ namespace BatTools.App.Services;
 /// <param name="Note">What a reader of the viewer should know (not found, table too short, palettes missing).</param>
 public sealed record ModelTextureSource(char Set, string? Source, IReadOnlyList<SpriteTexture?> Sprites, int Needed, string Note);
 
-/// <summary>Texture data for one model form: a source per set letter plus the uv flags of the render command table.</summary>
-public sealed record ModelTextureSet(IReadOnlyDictionary<char, ModelTextureSource> Sets, IReadOnlyList<int>? UvFlags, string? ExeNote)
+/// <summary>
+/// Texture data for one model form: a source per set letter plus what the viewer takes from the user's EXE: the uv flags of the
+/// render command table and the sine table for poses (null = not available).
+/// </summary>
+public sealed record ModelTextureSet(
+    IReadOnlyDictionary<char, ModelTextureSource> Sets, IReadOnlyList<int>? UvFlags, string? ExeNote, SineTable? Sine = null)
 {
     public bool HasAny => Sets.Values.Any(s => s.Sprites.Count > 0);
 }
@@ -32,15 +36,17 @@ public static class ModelTextureLoader
     /// <summary>Set letter of models without texture ("none").</summary>
     private const char NoSet = 'w';
 
-    public static ModelTextureSet? Load(IGameFiles files, string nodePath, ModelForm form, IReadOnlyList<int>? uvFlags, string? exeNote)
+    public static ModelTextureSet Load(
+        IGameFiles files, string nodePath, ModelForm form, IReadOnlyList<int>? uvFlags, string? exeNote, SineTable? sine = null)
     {
+        var none = new ModelTextureSet(new Dictionary<char, ModelTextureSource>(), uvFlags, exeNote, sine);
         var slash = nodePath.LastIndexOf('/');
         if (slash < 0)
-            return null;
+            return none;
         var mcdPath = nodePath[..slash];
         var modelName = nodePath[(slash + 1)..];
         if (!mcdPath.EndsWith(".MCD", StringComparison.OrdinalIgnoreCase) || !files.Exists(mcdPath))
-            return null;
+            return none;
 
         var length = files.GetLength(mcdPath);
         var forms = new List<(string Name, IReadOnlyList<TexturePage> Pages)>();
@@ -65,7 +71,7 @@ public static class ModelTextureLoader
                 continue;
             sets[set] = Resolve(set, modelName, form, forms);
         }
-        return new ModelTextureSet(sets, uvFlags, exeNote);
+        return new ModelTextureSet(sets, uvFlags, exeNote, sine);
     }
 
     /// <summary>Handler flags per command number that matter for uv corners (0 for all other handlers), from the user's EXE.</summary>

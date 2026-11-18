@@ -5,6 +5,23 @@ using Xunit;
 
 namespace BatTools.Formats.Tests;
 
+public class PaletteLoaderRuleTests
+{
+    [Fact]
+    public void OnlyColourIndexZeroIsTransparentAndOtherBlacksBecomeDarkGrey()
+    {
+        // Texture_CLUT_Handler: index 0 is forced to 0 whatever it holds; a black colour at another index becomes 0x0421.
+        var palette = TextureDecoder.PaletteToArgb([0x7FFF, 0x0000, 0x0000, 0x001F]);
+
+        Assert.Equal(0u, palette[0]);                                  // index 0: transparent although the file holds white
+        Assert.Equal(TextureDecoder.ToOpaqueArgb(0x0421), palette[1]); // black: opaque near-black
+        Assert.Equal(0xFF000000u, palette[1] & 0xFF000000u);
+        Assert.NotEqual(0xFF000000u, palette[1]);                      // but not pure 0x000000
+        Assert.Equal(palette[1], palette[2]);
+        Assert.Equal(0xFFFF0000u, palette[3]);                         // red
+    }
+}
+
 public class TexturePageSetTests
 {
     [Fact]

@@ -158,28 +158,35 @@ public sealed class ModelMesh
     public byte[] Write() => (byte[])_source.Clone();
 }
 
-/// <summary>A chunk of a model form that is not a mesh (<c>S</c> skeleton, <c>W</c> skin, <c>N</c> animation), listed only.</summary>
+/// <summary>A chunk of a model form that no reader knows (none on the disc), listed only.</summary>
 public sealed record ModelOtherChunk(string Id, int Size);
 
 /// <summary>
-/// <c>FORM MODL</c>: the meshes (<c>M</c> / <c>O</c> chunks) plus a count of the skeleton, skin and animation chunks.
+/// <c>FORM MODL</c>: the meshes (<c>M</c> / <c>O</c> chunks), skeletons (<c>S</c>), skins (<c>W</c>) and animations (<c>N</c>).
+/// A skeleton and a skin belong to the mesh with the same number.
 /// </summary>
 public sealed class ModelForm
 {
     public const string SubType = "MODL";
 
-    private ModelForm(IReadOnlyList<ModelMesh> meshes, IReadOnlyList<ModelOtherChunk> others)
+    private ModelForm(IReadOnlyList<ModelMesh> meshes, IReadOnlyList<ModelSkeleton> skeletons, IReadOnlyList<ModelSkin> skins,
+        IReadOnlyList<ModelAnimation> animations, IReadOnlyList<ModelOtherChunk> others)
     {
         Meshes = meshes;
+        Skeletons = skeletons;
+        Skins = skins;
+        Animations = animations;
         Others = others;
     }
 
     public IReadOnlyList<ModelMesh> Meshes { get; }
+    public IReadOnlyList<ModelSkeleton> Skeletons { get; }
+    public IReadOnlyList<ModelSkin> Skins { get; }
+    public IReadOnlyList<ModelAnimation> Animations { get; }
     public IReadOnlyList<ModelOtherChunk> Others { get; }
 
-    public int Skeletons => Others.Count(c => c.Id[0] == 'S');
-    public int Skins => Others.Count(c => c.Id[0] == 'W');
-    public int Animations => Others.Count(c => c.Id[0] == 'N');
+    public ModelSkeleton? SkeletonOf(ModelMesh mesh) => Skeletons.FirstOrDefault(s => s.Number == mesh.Number);
+    public ModelSkin? SkinOf(ModelMesh mesh) => Skins.FirstOrDefault(s => s.Number == mesh.Number);
 
     public static bool IsModelForm(ReadOnlySpan<byte> data) =>
         data.Length >= IffForm.HeaderSize && IffForm.IsForm(data) && data.Slice(8, 4).SequenceEqual("MODL"u8);
@@ -190,25 +197,30 @@ public sealed class ModelForm
         if (form.SubType != SubType)
             throw new InvalidDataException($"MODL: form subtype at offset 0x8 is '{form.SubType}', expected '{SubType}'.");
         var meshes = new List<ModelMesh>();
+        var skeletons = new List<ModelSkeleton>();
+        var skins = new List<ModelSkin>();
+        var animations = new List<ModelAnimation>();
         var others = new List<ModelOtherChunk>();
         foreach (var chunk in form.Chunks)
         {
-            if (chunk.Id is [('M' or 'O'), >= '0' and <= '9', >= '0' and <= '9', >= '0' and <= '9'])
+            var numbered = chunk.Id is [_, >= '0' and <= '9', >= '0' and <= '9', >= '0' and <= '9'];
+            var body = data.Slice(chunk.DataOffset, chunk.Size);
+            try
             {
-                try
+                switch (numbered ? chunk.Id[0] : ' ')
                 {
-                    meshes.Add(ModelMesh.Read(chunk.Id, data.Slice(chunk.DataOffset, chunk.Size)));
-                }
-                catch (InvalidDataException exception)
-                {
-                    throw new InvalidDataException($"MODL: chunk '{chunk.Id}' at offset 0x{chunk.Offset:X}: {exception.Message}", exception);
+                    case 'M' or 'O': meshes.Add(ModelMesh.Read(chunk.Id, body)); break;
+                    case 'S': skeletons.Add(ModelSkeleton.Read(chunk.Id, body)); break;
+                    case 'W': skins.Add(ModelSkin.Read(chunk.Id, body)); break;
+                    case 'N': animations.Add(ModelAnimation.Read(chunk.Id, body)); break;
+                    default: others.Add(new ModelOtherChunk(chunk.Id, chunk.Size)); break;
                 }
             }
-            else
+            catch (InvalidDataException exception)
             {
-                others.Add(new ModelOtherChunk(chunk.Id, chunk.Size));
+                throw new InvalidDataException($"MODL: chunk '{chunk.Id}' at offset 0x{chunk.Offset:X}: {exception.Message}", exception);
             }
         }
-        return new ModelForm(meshes, others);
+        return new ModelForm(meshes, skeletons, skins, animations, others);
     }
 }

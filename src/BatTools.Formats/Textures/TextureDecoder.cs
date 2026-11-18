@@ -4,8 +4,9 @@ namespace BatTools.Formats.Textures;
 public static class TextureDecoder
 {
     /// <summary>
-    /// PS1 BGR555 colour to ARGB, as the game's CLUT loader leaves it: raw 0 is transparent, every other colour is opaque
-    /// (the loader sets bit 15 and turns black into 0x0421). 5-bit channels are widened by repeating the top bits.
+    /// PS1 BGR555 colour to ARGB with raw 0 transparent and every other value opaque (what the GPU does with a texel); for a whole
+    /// palette use <see cref="PaletteToArgb"/>, which follows the loader (index 0 transparent, other blacks opaque).
+    /// 5-bit channels are widened by repeating the top bits.
     /// </summary>
     public static uint ToArgb(ushort raw)
     {
@@ -35,11 +36,15 @@ public static class TextureDecoder
         return ramp;
     }
 
+    /// <summary>
+    /// One palette as the game's CLUT loader leaves it (<c>Texture_CLUT_Handler</c>): colour index 0 is forced to 0 (transparent, whatever
+    /// the file says); every other colour is opaque, and a black one (<c>0x0000</c>) becomes <c>0x0421</c>, the darkest visible grey.
+    /// </summary>
     public static uint[] PaletteToArgb(ReadOnlySpan<ushort> palette)
     {
         var result = new uint[palette.Length];
-        for (var i = 0; i < palette.Length; i++)
-            result[i] = ToArgb(palette[i]);
+        for (var i = 1; i < palette.Length; i++)
+            result[i] = ToOpaqueArgb(palette[i] == 0 ? (ushort)0x0421 : palette[i]);
         return result;
     }
 

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using BatTools.Formats.Models;
 
 namespace BatTools.Formats.Exe;
 
@@ -32,12 +33,17 @@ public sealed class ExeInfo
     public const int HeaderSize = 0x800;
     public const uint CommandTableAddress = 0x800226E8;
     public const int CommandCount = 0x71;
+    public const uint SineTableAddress = 0x80062C50;
 
-    private ExeInfo(uint loadAddress, IReadOnlyList<RenderCommandEntry> commands)
+    private ExeInfo(uint loadAddress, IReadOnlyList<RenderCommandEntry> commands, SineTable? sineTable)
     {
         LoadAddress = loadAddress;
         Commands = commands;
+        SineTable = sineTable;
     }
+
+    /// <summary>The wave table <c>D_80062C50</c> (4096 s16: sine of a 12-bit angle scaled by 4096); null when the image is too short to hold it.</summary>
+    public SineTable? SineTable { get; }
 
     public uint LoadAddress { get; }
 
@@ -66,6 +72,16 @@ public sealed class ExeInfo
         if (commands[0].Handler != RenderCommandEntry.RenderPolys || commands[1].Handler != RenderCommandEntry.RenderTriangle)
             throw new InvalidDataException(
                 $"EXE: render command table entries 0 / 1 are 0x{commands[0].Handler:X} / 0x{commands[1].Handler:X}, expected 0x{RenderCommandEntry.RenderPolys:X} / 0x{RenderCommandEntry.RenderTriangle:X}; only the NTSC-U SLUS_003.93 is supported.");
-        return new ExeInfo(load, commands);
+
+        SineTable? sine = null;
+        var sineOffset = (long)SineTableAddress - load + HeaderSize;
+        if (SineTableAddress + (long)Models.SineTable.Size * 2 <= (long)load + size && sineOffset + Models.SineTable.Size * 2 <= exe.Length)
+        {
+            var values = new short[Models.SineTable.Size];
+            for (var i = 0; i < values.Length; i++)
+                values[i] = BinaryPrimitives.ReadInt16LittleEndian(exe[(int)(sineOffset + i * 2)..]);
+            sine = new SineTable(values);
+        }
+        return new ExeInfo(load, commands, sine);
     }
 }

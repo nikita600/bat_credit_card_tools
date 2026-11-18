@@ -24,6 +24,17 @@ public sealed record SpriteTexture(int Width, int Height, uint[] Argb);
 /// </summary>
 public sealed record ModelTextures(IReadOnlyList<SpriteTexture?> Sprites, IReadOnlyList<int>? UvFlags = null);
 
+/// <summary>A bone drawn as a line between two joints, in vertex units of the posed model.</summary>
+public readonly record struct SkeletonLine((int X, int Y, int Z) From, (int X, int Y, int Z) To, uint Colour);
+
+/// <summary>
+/// Extras for a model drawn from a pose: <paramref name="Vertices"/> replace the mesh's vertices (same count; skinned),
+/// <paramref name="VertexColours"/> (<c>0xAARRGGBB</c> per vertex, interpolated over the polygons, replaces textures and grey) and
+/// <paramref name="Skeleton"/> lines and joint marks are drawn on top without depth test.
+/// </summary>
+public sealed record ModelOverlay(
+    IReadOnlyList<ModelVertex>? Vertices = null, IReadOnlyList<uint>? VertexColours = null, IReadOnlyList<SkeletonLine>? Skeleton = null);
+
 /// <summary>
 /// Software renderer for the geometry of a model: orthographic, z-buffered, flat shading from one light; textured through <see cref="ModelTextures"/> when given.
 /// The model is in game units (y down, as on the PS1 screen); the conversion to float happens here, as the architecture
@@ -34,16 +45,19 @@ public static class ModelRasterizer
     public const uint Background = 0xFF20242A;
     private const uint EdgeColour = 0xFF00E0FF;
 
-    public static uint[] Render(ModelMesh mesh, ModelViewSettings settings, int width, int height, ModelTextures? textures = null)
+    public static uint[] Render(
+        ModelMesh mesh, ModelViewSettings settings, int width, int height, ModelTextures? textures = null, ModelOverlay? overlay = null)
     {
+        var vertices = overlay?.Vertices is { } posed && posed.Count == mesh.Vertices.Count ? posed : mesh.Vertices;
+        var colours = overlay?.VertexColours is { } vc && vc.Count == vertices.Count ? vc : null;
         var pixels = new uint[width * height];
         Array.Fill(pixels, Background);
-        if (mesh.Vertices.Count == 0 || width < 2 || height < 2)
+        if (vertices.Count == 0 || width < 2 || height < 2)
             return pixels;
 
         // Centre and radius of the vertex cloud, so every model fills the image.
         float minX = float.MaxValue, minY = float.MaxValue, minZ = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue, maxZ = float.MinValue;
-        foreach (var v in mesh.Vertices)
+        foreach (var v in vertices)
         {
             minX = Math.Min(minX, v.X); maxX = Math.Max(maxX, v.X);
             minY = Math.Min(minY, v.Y); maxY = Math.Max(maxY, v.Y);
@@ -57,19 +71,29 @@ public static class ModelRasterizer
         var pitch = settings.PitchDegrees * MathF.PI / 180;
         float cosY = MathF.Cos(yaw), sinY = MathF.Sin(yaw), cosP = MathF.Cos(pitch), sinP = MathF.Sin(pitch);
 
-        var projected = new Vec[mesh.Vertices.Count];
-        for (var i = 0; i < projected.Length; i++)
+        Vec Project(float px, float py, float pz)
         {
-            var v = mesh.Vertices[i];
             // The files are y down (PS1 screen) and the game stands models up with the actor matrix; for the viewer the model is
             // turned 180 degrees about X (y and z negated, no mirroring) so that it stands upright.
-            float x = v.X - cx, y = -(v.Y - cy), z = -(v.Z - cz);
+            float x = px - cx, y = -(py - cy), z = -(pz - cz);
             // Yaw about Y, then pitch about X.
             var x1 = x * cosY + z * sinY;
             var z1 = -x * sinY + z * cosY;
             var y2 = y * cosP - z1 * sinP;
             var z2 = y * sinP + z1 * cosP;
-            projected[i] = new Vec(width / 2f + x1 * scale, height / 2f + y2 * scale, z2 * scale);
+            return new Vec(width / 2f + x1 * scale, height / 2f + y2 * scale, z2 * scale);
+        }
+
+        var projected = new Vec[vertices.Count];
+        for (var i = 0; i < projected.Length; i++)
+        {
+            var v = vertices[i];
+            projected[i] = Project(v.X, v.Y, v.Z);
+            if (colours is not null)
+            {
+                var argb = colours[i];
+                projected[i] = projected[i] with { R = (argb >> 16) & 0xFF, G = (argb >> 8) & 0xFF, B = argb & 0xFF };
+            }
         }
 
         var depth = new float[width * height];
@@ -82,7 +106,7 @@ public static class ModelRasterizer
             {
                 if (!TryGather(primitive, projected, settings.ShowUndrawn, poly, out var count))
                     continue;
-                var sprite = settings.Textured ? AssignUv(primitive, count, textures, poly) : null;
+                var sprite = settings.Textured && colours is null ? AssignUv(primitive, count, textures, poly) : null;
                 for (var t = 1; t + 1 < count; t++)
                 {
                     var a = poly[0];
@@ -94,7 +118,7 @@ public static class ModelRasterizer
                     var facing = Facing(a, b, c);
                     if (settings.CullBackfaces && facing > 0)
                         continue;
-                    FillTriangle(pixels, depth, width, height, a, b, c, Shade(a, b, c, facing), sprite);
+                    FillTriangle(pixels, depth, width, height, a, b, c, Shade(a, b, c, facing), sprite, colours is not null);
                 }
             }
         }
@@ -113,10 +137,34 @@ public static class ModelRasterizer
                     DrawLine(pixels, depth, width, height, poly[i], poly[(i + 1) % count], bias);
             }
         }
+
+        if (overlay?.Skeleton is { } lines)
+        {
+            // Bones and joints always on top.
+            foreach (var line in lines)
+            {
+                var from = Project(line.From.X, line.From.Y, line.From.Z);
+                var to = Project(line.To.X, line.To.Y, line.To.Z);
+                DrawLine(pixels, depth, width, height, from, to, float.PositiveInfinity, line.Colour);
+                DrawJoint(pixels, width, height, from);
+                DrawJoint(pixels, width, height, to);
+            }
+        }
         return pixels;
     }
 
-    private readonly record struct Vec(float X, float Y, float Z, float U = 0, float V = 0);
+    private static void DrawJoint(uint[] pixels, int width, int height, Vec at)
+    {
+        for (var dy = -2; dy <= 2; dy++)
+        for (var dx = -2; dx <= 2; dx++)
+        {
+            int x = (int)at.X + dx, y = (int)at.Y + dy;
+            if ((uint)x < (uint)width && (uint)y < (uint)height)
+                pixels[y * width + x] = 0xFFFFE040;
+        }
+    }
+
+    private readonly record struct Vec(float X, float Y, float Z, float U = 0, float V = 0, float R = 0, float G = 0, float B = 0);
 
     /// <summary>Collects the screen vertices of a primitive in outline order (<c>v0, v1, v2[, v3]</c>); false for anything not drawn.</summary>
     private static bool TryGather(ModelPrimitive p, Vec[] projected, bool showUndrawn, Span<Vec> poly, out int count)
@@ -191,7 +239,7 @@ public static class ModelRasterizer
         return 0.3f + 0.7f * Math.Clamp(dot, 0, 1);
     }
 
-    private static void FillTriangle(uint[] pixels, float[] depth, int width, int height, Vec a, Vec b, Vec c, float level, SpriteTexture? sprite)
+    private static void FillTriangle(uint[] pixels, float[] depth, int width, int height, Vec a, Vec b, Vec c, float level, SpriteTexture? sprite, bool vertexColours)
     {
         var minX = Math.Max(0, (int)MathF.Floor(Math.Min(a.X, Math.Min(b.X, c.X))));
         var maxX = Math.Min(width - 1, (int)MathF.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X))));
@@ -212,7 +260,15 @@ public static class ModelRasterizer
             if (z >= depth[i])
                 continue;
             uint colour;
-            if (sprite is null)
+            if (vertexColours)
+            {
+                var factor = 0.45f + 0.55f * level;
+                colour = 0xFF000000u
+                         | (uint)Math.Clamp((int)((w0 * a.R + w1 * b.R + w2 * c.R) * factor), 0, 255) << 16
+                         | (uint)Math.Clamp((int)((w0 * a.G + w1 * b.G + w2 * c.G) * factor), 0, 255) << 8
+                         | (uint)Math.Clamp((int)((w0 * a.B + w1 * b.B + w2 * c.B) * factor), 0, 255);
+            }
+            else if (sprite is null)
             {
                 var grey = (uint)Math.Clamp((int)(level * 230), 0, 255);
                 colour = 0xFF000000u | grey * 0x010101u;
@@ -240,7 +296,7 @@ public static class ModelRasterizer
         return 0xFF000000u | r << 16 | g << 8 | b;
     }
 
-    private static void DrawLine(uint[] pixels, float[] depth, int width, int height, Vec from, Vec to, float bias)
+    private static void DrawLine(uint[] pixels, float[] depth, int width, int height, Vec from, Vec to, float bias, uint colour = EdgeColour)
     {
         var steps = (int)MathF.Ceiling(Math.Max(Math.Abs(to.X - from.X), Math.Abs(to.Y - from.Y)));
         for (var s = 0; s <= steps; s++)
@@ -253,7 +309,7 @@ public static class ModelRasterizer
             var z = from.Z + (to.Z - from.Z) * t;
             var i = y * width + x;
             if (z <= depth[i] + bias)
-                pixels[i] = EdgeColour;
+                pixels[i] = colour;
         }
     }
 }

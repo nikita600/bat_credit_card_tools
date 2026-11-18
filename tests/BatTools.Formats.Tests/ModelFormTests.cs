@@ -49,7 +49,7 @@ public class ModelFormTests
         r[11] = handler;
     }
 
-    private static byte[] Form(params (string Id, byte[] Data)[] chunks)
+    internal static byte[] Form(params (string Id, byte[] Data)[] chunks)
     {
         var body = new List<byte>(Encoding.ASCII.GetBytes("MODL"));
         foreach (var (id, data) in chunks)
@@ -131,13 +131,14 @@ public class ModelFormTests
     [Fact]
     public void FormListsMeshesAndOtherChunks()
     {
-        var bytes = Form(("M001", MeshChunk()), ("O002", MeshChunk(2)), ("S001", new byte[8]), ("N000", new byte[16]), ("N001", new byte[16]));
+        var bytes = Form(("M001", MeshChunk()), ("O002", MeshChunk(2)), ("S002", ModelSkeletonTests.SkeletonChunk()), ("N000", ModelSkeletonTests.AnimationChunk()), ("N001", ModelSkeletonTests.AnimationChunk()), ("ABCD", new byte[3]));
         Assert.True(ModelForm.IsModelForm(bytes));
 
         var form = ModelForm.Read(bytes);
         Assert.Equal(["M001", "O002"], form.Meshes.Select(m => m.Id));
         Assert.True(form.Meshes[1].IsBig);
-        Assert.Equal((1, 0, 2), (form.Skeletons, form.Skins, form.Animations));
+        Assert.Equal((1, 0, 2), (form.Skeletons.Count, form.Skins.Count, form.Animations.Count));
+        Assert.Equal(["ABCD"], form.Others.Select(c => c.Id));
     }
 
     [Fact]
@@ -207,9 +208,9 @@ public class ModelFormDiscTests
                 var form = ModelForm.Read(bytes);
                 meshes += form.Meshes.Count;
                 big += form.Meshes.Count(m => m.IsBig);
-                skeletons += form.Skeletons;
-                skins += form.Skins;
-                animations += form.Animations;
+                skeletons += form.Skeletons.Count;
+                skins += form.Skins.Count;
+                animations += form.Animations.Count;
                 foreach (var mesh in form.Meshes)
                 {
                     var where = $"{Path.GetFileName(path)}/{entry.Name} {mesh.Id}";

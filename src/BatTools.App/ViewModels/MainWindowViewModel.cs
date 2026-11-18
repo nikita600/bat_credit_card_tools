@@ -30,7 +30,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private readonly IWindowServices _window;
     private DiscImageFiles? _image;
     private int _selectionVersion;
-    private (IReadOnlyList<int>? Flags, string? Note)? _uvFlags;
+    private (IReadOnlyList<int>? Flags, string? Note, SineTable? Sine)? _exeData;
 
     public MainWindowViewModel(IWindowServices window) => _window = window;
 
@@ -112,7 +112,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private void CloseImage()
     {
         _selectionVersion++;
-        _uvFlags = null;
+        _exeData = null;
         SelectedNode = null;
         SelectedAssetNode = null;
         Roots.Clear();
@@ -372,8 +372,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             return null;
         try
         {
-            var (flags, note) = _uvFlags ??= ReadUvFlags(files);
-            return ModelTextureLoader.Load(files, node.Path, ModelForm.Read(bytes.Span), flags, note);
+            var (flags, note, sine) = _exeData ??= ReadExeData(files);
+            return ModelTextureLoader.Load(files, node.Path, ModelForm.Read(bytes.Span), flags, note, sine);
         }
         catch (Exception exception) when (exception is InvalidDataException or IOException)
         {
@@ -381,19 +381,23 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>The uv flags of the render command table from the disc's EXE; without it triangles and mirrored quads are drawn with flags 0.</summary>
-    private static (IReadOnlyList<int>? Flags, string? Note) ReadUvFlags(IGameFiles files)
+    /// <summary>
+    /// What the model viewer takes from the disc's EXE: the uv flags of the render command table (without them triangles and mirrored
+    /// quads are drawn with flags 0) and the sine table (without it poses use a computed one that differs in 41 of 4096 entries).
+    /// </summary>
+    private static (IReadOnlyList<int>? Flags, string? Note, SineTable? Sine) ReadExeData(IGameFiles files)
     {
         var path = files.EnumeratePaths().FirstOrDefault(p => !p.Contains('/') && p.StartsWith("SLUS_", StringComparison.OrdinalIgnoreCase));
         if (path is null)
-            return (null, "no SLUS_* executable on the disc: uv flags (triangle rotation, mirrored quads) assumed 0");
+            return (null, "no SLUS_* executable on the disc: uv flags (triangle rotation, mirrored quads) assumed 0, sine table computed", null);
         try
         {
-            return (ModelTextureLoader.UvFlagsOf(ExeInfo.Parse(files.ReadAll(path).Span)), null);
+            var exe = ExeInfo.Parse(files.ReadAll(path).Span);
+            return (ModelTextureLoader.UvFlagsOf(exe), null, exe.SineTable);
         }
         catch (InvalidDataException exception)
         {
-            return (null, $"{exception.Message} Uv flags assumed 0.");
+            return (null, $"{exception.Message} Uv flags assumed 0, sine table computed.", null);
         }
     }
 

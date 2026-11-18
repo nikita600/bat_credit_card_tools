@@ -377,6 +377,32 @@
                 <TextBlock Grid.Row="2" Text="Zoom" VerticalAlignment="Center" />
                 <Slider Grid.Row="2" Grid.Column="1" Minimum="0.25" Maximum="4" Value="{Binding ZoomFactor}" />
               </Grid>
+              <StackPanel IsVisible="{Binding HasSkeleton}" Spacing="4">
+                <StackPanel Orientation="Horizontal" Spacing="16">
+                  <CheckBox Content="Pose" IsChecked="{Binding ShowPose}" />
+                  <CheckBox Content="Skeleton" IsChecked="{Binding ShowSkeleton}" />
+                  <CheckBox Content="Skin weights" IsChecked="{Binding ShowWeights}" />
+                </StackPanel>
+                <Grid ColumnDefinitions="60,230,*" RowDefinitions="Auto">
+                  <TextBlock Text="Anim" VerticalAlignment="Center" />
+                  <ComboBox Grid.Column="1" ItemsSource="{Binding Animations}" SelectedItem="{Binding SelectedAnimation}" MinWidth="220">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate DataType="vm:AnimationItem">
+                        <TextBlock Text="{Binding Title}" Classes="mono" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <TextBlock Grid.Column="2" Text="{Binding KeyText}" Margin="12,0,0,0" VerticalAlignment="Center" Opacity="0.8" />
+                </Grid>
+                <Grid ColumnDefinitions="60,*">
+                  <TextBlock Text="Key" VerticalAlignment="Center" />
+                  <Slider Grid.Column="1" Minimum="0" Maximum="{Binding KeyMaximum}" Value="{Binding KeyIndex}"
+                          TickFrequency="1" IsSnapToTickEnabled="True" />
+                </Grid>
+                <Expander Header="Bones and skin records">
+                  <SelectableTextBlock Text="{Binding BoneInfo}" Classes="mono" Opacity="0.8" />
+                </Expander>
+              </StackPanel>
               <SelectableTextBlock Text="{Binding Details}" Classes="mono" Opacity="0.8" />
               <SelectableTextBlock Text="{Binding TextureNotes}" IsVisible="{Binding HasTextureNotes}" Classes="mono" Opacity="0.8" />
             </StackPanel>
