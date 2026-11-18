@@ -67,6 +67,30 @@ public class ModelSkeletonTests
         return data.ToArray();
     }
 
+    /// <summary>
+    /// Ten frames with keys at frames 0, 4 and 10 (events 0x9B on the first, 0x41 + 0xFE on the second), two angle tracks whose
+    /// angle is the sample itself (base 0, scale 16 per sample unit): bone 1 turns 0, 100, 200 steps, bone 2 the same.
+    /// </summary>
+    internal static byte[] KeyedAnimationChunk()
+    {
+        var data = new List<byte>(new byte[8]);
+        data.AddRange(BitConverter.GetBytes((ushort)10));  // frames
+        data.AddRange(BitConverter.GetBytes((ushort)3));   // keys
+        data.AddRange(BitConverter.GetBytes((ushort)7680));
+        data.AddRange(BitConverter.GetBytes((ushort)2));
+        data.AddRange([0, 0x9B, 0, 0, 4, 0x41, 0xFE, 0, 10, 0, 0, 0]);
+        for (var t = 0; t < 2; t++)
+        {
+            data.AddRange(BitConverter.GetBytes((short)(t == 1 ? 0 : 10)));
+            data.AddRange(BitConverter.GetBytes((ushort)0));
+            data.AddRange(BitConverter.GetBytes((ushort)0x1000));
+            data.AddRange([0, 100, 200]);
+            if (t == 0)
+                data.Add(0);                                // padding to an even stride
+        }
+        return data.ToArray();
+    }
+
     /// <summary>Record 0: vertices 0-1 (no blends); record 1: vertex 2 and vertex 0 blended by half.</summary>
     internal static byte[] SkinChunk()
     {
@@ -278,6 +302,118 @@ public class ModelSkeletonTests
         Assert.Equal((own.Y + bone2.Y) / 2.0, result[0].Y, 1.0);
     }
 
+    // --- playback: key segments, blending, events ---
+
+    [Fact]
+    public void SegmentsFindTheKeysAroundAFrame()
+    {
+        var animation = ModelAnimation.Read("N001", KeyedAnimationChunk());
+
+        Assert.Equal(new KeySegment(0, 1, 0, 4), animation.SegmentAt(0));
+        Assert.Equal(new KeySegment(0, 1, 0, 4), animation.SegmentAt(3));
+        Assert.Equal(new KeySegment(1, 2, 4, 10), animation.SegmentAt(4));   // on a key: the key itself is the earlier one
+        Assert.Equal(new KeySegment(1, 2, 4, 10), animation.SegmentAt(9));
+        Assert.Equal(new KeySegment(2, 2, 10, 10), animation.SegmentAt(10)); // past the last key: nothing to blend
+
+        var plain = ModelAnimation.Read("N000", AnimationChunk());          // keys == frames
+        Assert.Equal(new KeySegment(1, 1, 1, 1), plain.SegmentAt(1));
+        Assert.Equal(new KeySegment(1, 1, 1, 1), plain.SegmentAt(50));      // clamped to the last key
+    }
+
+    [Fact]
+    public void BlendWeightIsTheGamesIntegerFormula()
+    {
+        var segment = new KeySegment(0, 1, 0, 4);
+
+        Assert.Equal(0, segment.Weight(0));
+        Assert.Equal(4096 / 5 * 2, segment.Weight(2));   // (4096 / (r4 - r3 + 1)) * (time - r3)
+        Assert.Equal(4096, segment.Weight(4));
+        Assert.Equal(0, new KeySegment(2, 2, 10, 10).Weight(10));
+    }
+
+    [Fact]
+    public void MatrixBlendKeepsTheEndsAndInterpolatesBetween()
+    {
+        var a = FixedMatrix.Identity.WithTranslation(0, 0, 0);
+        var b = FixedMatrix.RotateX(1024, SineTable.Computed).WithTranslation(1600, -3200, 8_000_000);
+
+        var atA = FixedMatrix.Blend(a, b, 0);
+        var atB = FixedMatrix.Blend(a, b, 4096);
+        var half = FixedMatrix.Blend(a, b, 2048);
+
+        Assert.Equal((4096, 0, 0), ((int)atA[1, 1], (int)atA[1, 2], atA.Translation(0)));
+        Assert.Equal((b[1, 1], b[2, 1], b.Translation(2)), (atB[1, 1], atB[2, 1], atB.Translation(2)));
+        Assert.Equal(2048, half[1, 1]);                       // (4096 + 0) / 2
+        Assert.Equal(2048, half[2, 1]);                       // (0 + 4096) / 2
+        Assert.Equal((800, -1600, 4_000_000), (half.Translation(0), half.Translation(1), half.Translation(2)));
+    }
+
+    [Fact]
+    public void PoseAtAFrameBlendsTheTwoKeyPoses()
+    {
+        var skeleton = ModelSkeleton.Read("S006", SkeletonChunk());
+        var animation = ModelAnimation.Read("N001", KeyedAnimationChunk());
+        var sine = SineTable.Computed;
+
+        var key0 = SkeletonPose.Compute(skeleton, animation, 0, sine);
+        var key1 = SkeletonPose.Compute(skeleton, animation, 1, sine);
+        var key2 = SkeletonPose.Compute(skeleton, animation, 2, sine);
+        Assert.Equal(100, animation.Angle(0, 1));
+        Assert.Equal(200, animation.Angle(0, 2));
+
+        // On a key the pose is that key's pose.
+        Assert.Equal(key1.Skin[1][1, 2], SkeletonPose.AtFrame(skeleton, animation, 4, sine).Skin[1][1, 2]);
+        Assert.Equal(key0.Skin[1][1, 2], SkeletonPose.AtFrame(skeleton, animation, 0, sine).Skin[1][1, 2]);
+        // Frame 2 of 0..4: weight 1638 / 4096 of the way from key 0 to key 1.
+        var blended = SkeletonPose.AtFrame(skeleton, animation, 2, sine);
+        var expected = (key0.Skin[1][1, 2] * (4096 - 1638) + key1.Skin[1][1, 2] * 1638) / 4096.0;
+        Assert.Equal(expected, blended.Skin[1][1, 2], 1.0);
+        Assert.NotEqual(key0.Skin[1][1, 2], blended.Skin[1][1, 2]);
+        // Frame 9 of 4..10 heads for key 2.
+        var late = SkeletonPose.AtFrame(skeleton, animation, 9, sine);
+        Assert.InRange(late.Skin[1][1, 2], Math.Min(key1.Skin[1][1, 2], key2.Skin[1][1, 2]), Math.Max(key1.Skin[1][1, 2], key2.Skin[1][1, 2]));
+        // Without blending the earlier key's pose is shown.
+        Assert.Equal(key0.Skin[1][1, 2], SkeletonPose.AtFrame(skeleton, animation, 2, sine, blend: false).Skin[1][1, 2]);
+        // The bones stay on the skinned mesh: the blended joint of bone 1 is the rest joint moved by the blended matrix.
+        var rest = skeleton.Bones[1].Local.Origin;
+        Assert.Equal(blended.Skin[1].TransformPoint(rest.X, rest.Y, rest.Z), blended.Joints[1]);
+    }
+
+    [Fact]
+    public void RootMotionCanBeDropped()
+    {
+        // The root runs the translation triple (command 7): the three tracks are read as translations, here 16384 << 6 each.
+        var skeletonBytes = SkeletonChunk();
+        skeletonBytes[8] = 1;
+        skeletonBytes[9] = 7;
+        var skeleton = ModelSkeleton.Read("S006", skeletonBytes);
+        Assert.Equal(5, skeleton.TrackCount);
+        var animation = ModelAnimation.Read("N000", AnimationChunk(trackCount: 5));
+        var sine = SineTable.Computed;
+
+        var moving = SkeletonPose.Compute(skeleton, animation, 0, sine);
+        var still = SkeletonPose.Compute(skeleton, animation, 0, sine, rootMotion: false);
+
+        Assert.Equal((65536, 65536, 65536), moving.Joints[0]);
+        Assert.Equal((0, 65536, 0), still.Joints[0]);              // X and Z dropped, Y kept
+        Assert.Equal(moving.Joints[1].X - 65536, still.Joints[1].X);   // the children follow the root
+    }
+
+    [Fact]
+    public void EventBytesAreDescribed()
+    {
+        var animation = ModelAnimation.Read("N001", KeyedAnimationChunk());
+
+        Assert.Equal([(byte)0x9B], animation.KeyList[0].Events);
+        Assert.Equal([(byte)0x41, (byte)0xFE], animation.KeyList[1].Events);
+        Assert.Empty(animation.KeyList[2].Events);
+        Assert.Equal("set event bit 11", AnimationEvents.Describe(0x9B));
+        Assert.Equal("clear event bit 2", AnimationEvents.Describe(0xB2));
+        Assert.Equal("set actor flag 0x400", AnimationEvents.Describe(0x41));
+        Assert.Contains("func_8009B030", AnimationEvents.Describe(0xFE));
+        Assert.Contains("0x77", AnimationEvents.Describe(0x77));
+    }
+
     // --- matrices ---
 
     [Fact]
@@ -369,6 +505,57 @@ public class ModelSkeletonDiscTests
         Assert.Equal(2, shapes.Count);
         // models.md says every animation chain ends at the chunk end; 10 of the 1769 chunks do not (see ModelAnimation.Problem).
         Assert.True(problems.Count == 10, $"{problems.Count} animations with a broken track chain: {string.Join(" | ", problems)}");
+    }
+
+    [Fact]
+    public void KeyedAnimationsStartAtFrameZeroAndEndAtTheirLength()
+    {
+        var root = Environment.GetEnvironmentVariable("BAT_DISC_DIR");
+        if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+            return;
+
+        var keyed = 0;
+        foreach (var (file, entry, form) in Forms(root))
+        foreach (var animation in form.Animations.Where(a => a.Problem is null && a.KeyList.Count > 0))
+        {
+            var where = $"{file}/{entry} {animation.Id}";
+            keyed++;
+            Assert.True(animation.KeyList[0].Frame == 0, where);
+            Assert.True(animation.KeyList[^1].Frame == animation.Frames, where);
+            Assert.True(animation.KeyList.Zip(animation.KeyList.Skip(1), (a, b) => a.Frame < b.Frame).All(x => x), $"{where}: key frames not ascending");
+            // Every frame below the length has a next key to blend towards.
+            Assert.All(Enumerable.Range(0, animation.Frames), f => Assert.NotEqual(animation.SegmentAt(f).From, animation.SegmentAt(f).To));
+        }
+        // 1747 of the 1759 readable animations have a key list; the rest have a key for every frame.
+        Assert.True(keyed > 1500);
+    }
+
+    [Fact]
+    public void EveryFrameOfEveryAnimationPosesWithoutLeavingTheModel()
+    {
+        var root = Environment.GetEnvironmentVariable("BAT_DISC_DIR");
+        if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+            return;
+        var exe = Directory.EnumerateFiles(root, "SLUS_*", SearchOption.TopDirectoryOnly).FirstOrDefault();
+        var sine = exe is null ? SineTable.Computed : ExeInfo.Parse(File.ReadAllBytes(exe)).SineTable ?? SineTable.Computed;
+
+        var frames = 0;
+        foreach (var (file, entry, form) in Forms(root))
+        foreach (var skeleton in form.Skeletons.Take(1))   // the first skeleton of each form: the animations are shared by all of them
+        {
+            var mesh = form.Meshes.Single(m => m.Number == skeleton.Number);
+            var skin = form.SkinOf(mesh)!;
+            var limit = mesh.Vertices.Max(v => Math.Max(Math.Abs((int)v.X), Math.Max(Math.Abs((int)v.Y), Math.Abs((int)v.Z)))) * 4;
+            foreach (var animation in form.Animations.Where(a => a.Tracks.Count == skeleton.TrackCount))
+            for (var frame = 0; frame < animation.Frames; frame++)
+            {
+                var posed = SkeletonPose.AtFrame(skeleton, animation, frame, sine, blend: true, rootMotion: false).Apply(mesh.Vertices, skin);
+                var worst = posed.Max(v => Math.Max(Math.Abs((int)v.X), Math.Max(Math.Abs((int)v.Y), Math.Abs((int)v.Z))));
+                Assert.True(worst <= limit, $"{file}/{entry} {skeleton.Id} {animation.Id} frame {frame}: vertex at {worst}, T pose extent {limit / 4}");
+                frames++;
+            }
+        }
+        Assert.True(frames > 10000);
     }
 
     [Fact]

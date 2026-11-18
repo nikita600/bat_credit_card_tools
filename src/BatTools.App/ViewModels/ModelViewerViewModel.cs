@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Text;
 using BatTools.App.Services;
 using BatTools.Formats.Models;
 using BatTools.Rendering;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 
 namespace BatTools.App.ViewModels;
 
@@ -22,11 +24,18 @@ public sealed record AnimationItem(ModelAnimation Animation)
 /// <summary>
 /// Viewer for <c>FORM MODL</c>: the meshes (<c>M</c> / <c>O</c> chunks) drawn by the software rasteriser, flat shaded and / or as
 /// wireframe, turned with the sliders, textured when the sprite table of the mesh's texture set was found. A mesh with a skeleton
-/// (<c>S</c>) and skin (<c>W</c>) of the same number can be posed with any animation (<c>N</c>) that fits it, one key at a time;
-/// the bones are drawn over it and the skin weights can be shown as colours.
+/// (<c>S</c>) and skin (<c>W</c>) of the same number can be posed and played with any animation (<c>N</c>) that fits it: frames are
+/// blended between the keys as the game does, the bones are drawn over the model and the skin weights can be shown as colours.
 /// </summary>
-public sealed partial class ModelViewerViewModel : ViewerViewModel
+public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
 {
+    /// <summary>The animation <c>speed</c> field is in 8.8 frames per second (7680 = 30 frames per second): the game adds <c>speed / 20</c> per 1/20 s tick.</summary>
+    private const double SpeedUnit = 256.0;
+
+    private CancellationTokenSource? _playback;
+    private double _time;
+    private bool _advancing;
+
     public const int ImageWidth = 640;
     public const int ImageHeight = 480;
 
@@ -35,6 +44,7 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel
     private readonly SineTable _sine;
     private readonly Dictionary<char, ModelTextures> _renderTextures = [];
     private readonly Dictionary<ModelMesh, uint[]> _weightColours = [];
+    private readonly Dictionary<(ModelMesh, ModelAnimation, bool), ModelVertex[]> _fits = [];
     private ModelSkeleton? _skeleton;
     private ModelSkin? _skin;
     private bool _updating;
@@ -115,14 +125,38 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel
     [ObservableProperty]
     private AnimationItem? _selectedAnimation;
 
+    /// <summary>Current animation frame (the slider); during playback it follows <c>_time</c>.</summary>
     [ObservableProperty]
-    private double _keyIndex;
+    private double _frame;
 
     [ObservableProperty]
-    private double _keyMaximum;
+    private double _frameMaximum;
+
+    /// <summary>Frame, the keys around it, the blend weight and the events the last key passed.</summary>
+    [ObservableProperty]
+    private string _frameText = "";
 
     [ObservableProperty]
-    private string _keyText = "";
+    [NotifyPropertyChangedFor(nameof(PlayText))]
+    private bool _isPlaying;
+
+    [ObservableProperty]
+    private bool _loop = true;
+
+    [ObservableProperty]
+    private double _speedFactor = 1;
+
+    public static IReadOnlyList<double> SpeedFactors { get; } = [0.25, 0.5, 1, 2];
+
+    /// <summary>Blend the poses of the two keys around the frame (off: the pose of the earlier key).</summary>
+    [ObservableProperty]
+    private bool _blendKeys = true;
+
+    /// <summary>Keep the root's X / Z translation (off: the model stays in place while it walks).</summary>
+    [ObservableProperty]
+    private bool _rootMotion;
+
+    public string PlayText => IsPlaying ? "Pause" : "Play";
 
     [ObservableProperty]
     private string _boneInfo = "";
@@ -144,9 +178,9 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel
         if (HasSkeleton)
             foreach (var animation in _form.Animations.Where(a => a.Tracks.Count == _skeleton!.TrackCount))
                 Animations.Add(new AnimationItem(animation));
+        StopPlayback();
         SelectedAnimation = Animations.FirstOrDefault();
-        KeyIndex = 0;
-        KeyMaximum = Math.Max(0, (SelectedAnimation?.Animation.Keys ?? 1) - 1);
+        SetFrame(0, SelectedAnimation?.Animation);
         BoneInfo = HasSkeleton ? DescribeBones(_skeleton!, _skin!, value!.Mesh) : "";
         _updating = false;
         Render();
@@ -156,14 +190,108 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel
     {
         if (_updating)
             return;
+        StopPlayback();
         _updating = true;
-        KeyMaximum = Math.Max(0, (value?.Animation.Keys ?? 1) - 1);
-        KeyIndex = Math.Min(KeyIndex, KeyMaximum);
+        SetFrame(Math.Min(Frame, FrameLast(value?.Animation)), value?.Animation);
         _updating = false;
         Render();
     }
 
-    partial void OnKeyIndexChanged(double value) => RenderUnlessUpdating();
+    /// <summary>Last frame that can be shown: the game stops an animation when its time reaches <c>frames</c>.</summary>
+    private static int FrameLast(ModelAnimation? animation) => Math.Max(0, (animation?.Frames ?? 1) - 1);
+
+    private void SetFrame(double frame, ModelAnimation? animation)
+    {
+        FrameMaximum = FrameLast(animation);
+        _advancing = true;
+        _time = frame;
+        Frame = frame;
+        _advancing = false;
+    }
+
+    partial void OnFrameChanged(double value)
+    {
+        if (!_advancing)
+            _time = value; // the user moved the slider
+        RenderUnlessUpdating();
+    }
+
+    partial void OnBlendKeysChanged(bool value) => Render();
+    partial void OnRootMotionChanged(bool value) => Render();
+
+    [RelayCommand]
+    private void TogglePlay()
+    {
+        if (IsPlaying)
+            StopPlayback();
+        else
+            StartPlayback();
+    }
+
+    private async void StartPlayback()
+    {
+        var animation = SelectedAnimation?.Animation;
+        if (animation is null || animation.Frames < 2 || IsPlaying)
+            return;
+        var source = new CancellationTokenSource();
+        _playback = source;
+        IsPlaying = true;
+        if (_time >= animation.Frames - 1)
+            _time = 0; // started at the end: play from the beginning
+        var last = Stopwatch.GetTimestamp();
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(16));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(source.Token))
+            {
+                var now = Stopwatch.GetTimestamp();
+                var seconds = Stopwatch.GetElapsedTime(last, now).TotalSeconds;
+                last = now;
+                _time += seconds * animation.Speed / SpeedUnit * SpeedFactor;
+                if (_time >= animation.Frames)
+                {
+                    if (!Loop)
+                    {
+                        _time = animation.Frames - 1;
+                        PublishTime();
+                        break;
+                    }
+                    _time %= animation.Frames;
+                }
+                PublishTime();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopped by the user, a new model or the viewer being replaced.
+        }
+        finally
+        {
+            if (ReferenceEquals(_playback, source))
+            {
+                _playback = null;
+                IsPlaying = false;
+            }
+            source.Dispose();
+        }
+    }
+
+    /// <summary>Moves the slider to the whole frame of the playing time (rendering follows when the frame changed).</summary>
+    private void PublishTime()
+    {
+        _advancing = true;
+        Frame = Math.Min(Math.Floor(_time), FrameMaximum);
+        _advancing = false;
+    }
+
+    private void StopPlayback()
+    {
+        _playback?.Cancel();
+        _playback = null;
+        IsPlaying = false;
+    }
+
+    public void Dispose() => StopPlayback();
     partial void OnYawChanged(double value) => Render();
     partial void OnPitchChanged(double value) => Render();
     partial void OnZoomFactorChanged(double value) => Render();
@@ -206,17 +334,17 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel
         if (!HasSkeleton || _skeleton is null || _skin is null)
             return null;
 
-        var key = (int)Math.Round(KeyIndex);
+        var frame = (int)Math.Round(Frame);
         SkeletonPose? pose = null;
         var animation = SelectedAnimation?.Animation;
         if (animation is not null && animation.Keys > 0)
         {
-            KeyText = $"key {key + 1} of {animation.Keys} · frame {animation.FrameOf(key)} of {animation.Frames}";
+            FrameText = DescribeFrame(animation, frame);
             if (ShowPose || ShowSkeleton)
             {
                 try
                 {
-                    pose = SkeletonPose.Compute(_skeleton, animation, Math.Clamp(key, 0, animation.Keys - 1), _sine);
+                    pose = SkeletonPose.AtFrame(_skeleton, animation, Math.Clamp(frame, 0, animation.Frames - 1), _sine, BlendKeys, RootMotion);
                 }
                 catch (InvalidDataException exception)
                 {
@@ -226,7 +354,7 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel
         }
         else
         {
-            KeyText = "no animation fits this skeleton";
+            FrameText = "no animation fits this skeleton";
         }
 
         IReadOnlyList<ModelVertex>? vertices = null;
@@ -238,7 +366,58 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel
             lines = BoneLines(ShowPose && pose is not null ? pose.Joints : RestJoints(_skeleton));
 
         var colours = ShowWeights ? WeightColours(mesh) : null;
-        return vertices is null && colours is null && lines is null ? null : new ModelOverlay(vertices, colours, lines);
+        var fit = ShowPose && animation is not null && pose is not null ? FitOf(mesh, animation) : null;
+        return vertices is null && colours is null && lines is null ? null : new ModelOverlay(vertices, colours, lines, fit);
+    }
+
+    /// <summary>
+    /// The corners of the box around the model in every key pose of the animation, so that playing it does not move or
+    /// clip the view. Cached per mesh, animation and root motion setting.
+    /// </summary>
+    private ModelVertex[] FitOf(ModelMesh mesh, ModelAnimation animation)
+    {
+        var cacheKey = (mesh, animation, RootMotion);
+        if (_fits.TryGetValue(cacheKey, out var cached))
+            return cached;
+
+        int minX = int.MaxValue, minY = int.MaxValue, minZ = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue, maxZ = int.MinValue;
+        void Add(IEnumerable<ModelVertex> points)
+        {
+            foreach (var v in points)
+            {
+                minX = Math.Min(minX, v.X); maxX = Math.Max(maxX, v.X);
+                minY = Math.Min(minY, v.Y); maxY = Math.Max(maxY, v.Y);
+                minZ = Math.Min(minZ, v.Z); maxZ = Math.Max(maxZ, v.Z);
+            }
+        }
+        try
+        {
+            for (var key = 0; key < animation.Keys; key++)
+                Add(SkeletonPose.Compute(_skeleton!, animation, key, _sine, RootMotion).Apply(mesh.Vertices, _skin!));
+        }
+        catch (InvalidDataException)
+        {
+            // Frame on what was collected.
+        }
+        return _fits[cacheKey] = [new ModelVertex((short)minX, (short)minY, (short)minZ), new ModelVertex((short)maxX, (short)maxY, (short)maxZ)];
+    }
+
+    private string DescribeFrame(ModelAnimation animation, int frame)
+    {
+        var segment = animation.SegmentAt(frame);
+        var text = new StringBuilder($"frame {frame} of {animation.Frames} · {animation.Speed / SpeedUnit:0.#} frames/s");
+        if (animation.KeyList.Count == 0)
+        {
+            text.Append(" · every frame is a key");
+            return text.ToString();
+        }
+        text.Append($" · key {segment.From + 1} (frame {segment.FromFrame})");
+        if (segment.From != segment.To)
+            text.Append($" → {segment.To + 1} (frame {segment.ToFrame}), blend {segment.Weight(frame) * 100 / 4096}%");
+        var events = animation.KeyList[segment.From].Events.Select(AnimationEvents.Describe).ToList();
+        if (events.Count > 0)
+            text.Append($"\nevents of key {segment.From + 1}: {string.Join("; ", events)}");
+        return text.ToString();
     }
 
     private List<SkeletonLine> BoneLines(IReadOnlyList<(int X, int Y, int Z)> joints)

@@ -224,6 +224,31 @@ public sealed class FixedMatrix
         return (Out(0), Out(1), Out(2));
     }
 
+    /// <summary>
+    /// <c>func_800282F0</c>: <c>a * (1 - w) + b * w</c> per element, <paramref name="weight"/> in 1/4096 for <paramref name="b"/>. The game
+    /// blends with the GTE (<c>gpf</c> then <c>gpl</c>: <c>((a * (1 - w)) &gt;&gt; 12 &lt;&lt; 12 + b * w) &gt;&gt; 12</c>). The rotation is
+    /// saturated to 16 bits as there; the translation is kept exact (the game's actor matrix scales a pose by 1/16, which keeps it inside
+    /// the GTE's 16 bits; the viewer's identity actor matrix does not).
+    /// </summary>
+    public static FixedMatrix Blend(FixedMatrix a, FixedMatrix b, int weight)
+    {
+        var inverse = One - weight;
+        var r = new short[9];
+        for (var i = 0; i < 9; i++)
+            r[i] = (short)Math.Clamp((((long)a._r[i] * inverse >> 12 << 12) + (long)b._r[i] * weight) >> 12, short.MinValue, short.MaxValue);
+        var t = new int[3];
+        for (var i = 0; i < 3; i++)
+            t[i] = (int)((((long)a._t[i] * inverse >> 12 << 12) + (long)b._t[i] * weight) >> 12);
+        return new FixedMatrix(r, t);
+    }
+
+    /// <summary><c>(R * v &gt;&gt; 12) + (t &gt;&gt; 4)</c> without the 16-bit saturation of the GTE (for positions that are not stored as s16).</summary>
+    public (int X, int Y, int Z) TransformPoint(int x, int y, int z)
+    {
+        int Out(int row) => (int)((((long)(_t[row] >> 4) << 12) + (long)_r[row * 3] * x + (long)_r[row * 3 + 1] * y + (long)_r[row * 3 + 2] * z) >> 12);
+        return (Out(0), Out(1), Out(2));
+    }
+
     /// <summary>Translation in vertex units (<c>t &gt;&gt; 4</c>), the position a bone frame has in the skinned model.</summary>
     public (int X, int Y, int Z) Origin => (_t[0] >> 4, _t[1] >> 4, _t[2] >> 4);
 }

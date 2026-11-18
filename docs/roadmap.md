@@ -35,7 +35,8 @@ earlier steps.
 - [x] Model viewer, textures: sprite table of the set (`ModelUv`), 4 / 8 bpp palettes, uv corners from the render command table of the EXE (`ExeInfo`).
 - [ ] Model viewer: sets from other archives, `w` models, Gouraud colour records, semi-transparency.
 - [x] Skeleton, animation tracks, skin weights: pose of one key, bones and weights in the model viewer.
-- [ ] Animation player (blend between keys, playback, events), actor matrix; glTF export.
+- [x] Animation player: blend between keys, playback with loop and speed, key events listed, root motion switch.
+- [ ] Transitions between animations, actor matrix; glTF export.
 
 ## M5: maps and levels
 - [ ] World grid view (`CMAP` with minimap symbols and `TINT` colours), map pieces, tile pages; level descriptor panel (fog,

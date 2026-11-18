@@ -383,22 +383,35 @@
                   <CheckBox Content="Skeleton" IsChecked="{Binding ShowSkeleton}" />
                   <CheckBox Content="Skin weights" IsChecked="{Binding ShowWeights}" />
                 </StackPanel>
-                <Grid ColumnDefinitions="60,230,*" RowDefinitions="Auto">
-                  <TextBlock Text="Anim" VerticalAlignment="Center" />
-                  <ComboBox Grid.Column="1" ItemsSource="{Binding Animations}" SelectedItem="{Binding SelectedAnimation}" MinWidth="220">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                  <TextBlock Text="Anim" VerticalAlignment="Center" Width="48" />
+                  <ComboBox ItemsSource="{Binding Animations}" SelectedItem="{Binding SelectedAnimation}" MinWidth="220">
                     <ComboBox.ItemTemplate>
                       <DataTemplate DataType="vm:AnimationItem">
                         <TextBlock Text="{Binding Title}" Classes="mono" />
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>
-                  <TextBlock Grid.Column="2" Text="{Binding KeyText}" Margin="12,0,0,0" VerticalAlignment="Center" Opacity="0.8" />
-                </Grid>
+                  <Button Content="{Binding PlayText}" Command="{Binding TogglePlayCommand}" MinWidth="72" />
+                  <CheckBox Content="Loop" IsChecked="{Binding Loop}" />
+                  <ComboBox ItemsSource="{Binding SpeedFactors}" SelectedItem="{Binding SpeedFactor}" MinWidth="80">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="x:Double">
+                        <TextBlock Text="{Binding StringFormat='{}{0}x'}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="16">
+                  <CheckBox Content="Blend between keys" IsChecked="{Binding BlendKeys}" />
+                  <CheckBox Content="Root motion" IsChecked="{Binding RootMotion}" />
+                </StackPanel>
                 <Grid ColumnDefinitions="60,*">
-                  <TextBlock Text="Key" VerticalAlignment="Center" />
-                  <Slider Grid.Column="1" Minimum="0" Maximum="{Binding KeyMaximum}" Value="{Binding KeyIndex}"
+                  <TextBlock Text="Frame" VerticalAlignment="Center" />
+                  <Slider Grid.Column="1" Minimum="0" Maximum="{Binding FrameMaximum}" Value="{Binding Frame}"
                           TickFrequency="1" IsSnapToTickEnabled="True" />
                 </Grid>
+                <TextBlock Text="{Binding FrameText}" Opacity="0.8" TextWrapping="Wrap" />
                 <Expander Header="Bones and skin records">
                   <SelectableTextBlock Text="{Binding BoneInfo}" Classes="mono" Opacity="0.8" />
                 </Expander>

@@ -30,10 +30,12 @@ public readonly record struct SkeletonLine((int X, int Y, int Z) From, (int X, i
 /// <summary>
 /// Extras for a model drawn from a pose: <paramref name="Vertices"/> replace the mesh's vertices (same count; skinned),
 /// <paramref name="VertexColours"/> (<c>0xAARRGGBB</c> per vertex, interpolated over the polygons, replaces textures and grey) and
-/// <paramref name="Skeleton"/> lines and joint marks are drawn on top without depth test.
+/// <paramref name="Skeleton"/> lines and joint marks are drawn on top without depth test. <paramref name="Fit"/> are the points the
+/// view is framed on (default: the drawn vertices); an animation passes the extent of all its poses so the frame does not move.
 /// </summary>
 public sealed record ModelOverlay(
-    IReadOnlyList<ModelVertex>? Vertices = null, IReadOnlyList<uint>? VertexColours = null, IReadOnlyList<SkeletonLine>? Skeleton = null);
+    IReadOnlyList<ModelVertex>? Vertices = null, IReadOnlyList<uint>? VertexColours = null, IReadOnlyList<SkeletonLine>? Skeleton = null,
+    IReadOnlyList<ModelVertex>? Fit = null);
 
 /// <summary>
 /// Software renderer for the geometry of a model: orthographic, z-buffered, flat shading from one light; textured through <see cref="ModelTextures"/> when given.
@@ -55,9 +57,9 @@ public static class ModelRasterizer
         if (vertices.Count == 0 || width < 2 || height < 2)
             return pixels;
 
-        // Centre and radius of the vertex cloud, so every model fills the image.
+        // Centre and radius of the frame points, so every model fills the image.
         float minX = float.MaxValue, minY = float.MaxValue, minZ = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue, maxZ = float.MinValue;
-        foreach (var v in vertices)
+        foreach (var v in overlay?.Fit is { Count: > 0 } fit ? fit : vertices)
         {
             minX = Math.Min(minX, v.X); maxX = Math.Max(maxX, v.X);
             minY = Math.Min(minY, v.Y); maxY = Math.Max(maxY, v.Y);

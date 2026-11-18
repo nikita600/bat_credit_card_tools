@@ -16,7 +16,11 @@ public sealed class SkeletonPose(IReadOnlyList<FixedMatrix> skin, IReadOnlyList<
     /// Works out the bone matrices for <paramref name="key"/> exactly as <c>func_80029ABC</c> does (integer matrices, commands 0-10).
     /// The actor matrix is the identity, and the root's translation is kept (the game drops its X and Z in one mode, <c>D_80069D76 == 1</c>).
     /// </summary>
-    public static SkeletonPose Compute(ModelSkeleton skeleton, ModelAnimation animation, int key, SineTable sine)
+    /// <param name="rootMotion">
+    /// False drops the root's X and Z translation (the game does that while <c>D_80069D76 == 1</c> and adds the difference to the actor's
+    /// ground position instead), so a walking model stays in place.
+    /// </param>
+    public static SkeletonPose Compute(ModelSkeleton skeleton, ModelAnimation animation, int key, SineTable sine, bool rootMotion = true)
     {
         if (animation.Tracks.Count < skeleton.TrackCount)
             throw new InvalidDataException(
@@ -95,6 +99,8 @@ public sealed class SkeletonPose(IReadOnlyList<FixedMatrix> skin, IReadOnlyList<
 
             if (i == 0)
             {
+                if (!rootMotion)
+                    c = c.WithTranslation(0, c.Translation(1), 0);
                 // out * c, then * a; with the identity actor matrix that is c * a.
                 skin[0] = FixedMatrix.Multiply(FixedMatrix.Multiply(FixedMatrix.Identity, c), a);
                 joints[0] = skin[0].Origin;
@@ -104,6 +110,33 @@ public sealed class SkeletonPose(IReadOnlyList<FixedMatrix> skin, IReadOnlyList<
                 joints[i] = a.Origin; // the frame of the bone before its `after` matrix: where the joint is
                 skin[i] = FixedMatrix.Multiply(a, bone.After);
             }
+        }
+        return new SkeletonPose(skin, joints);
+    }
+
+    /// <summary>
+    /// The pose at an animation frame as <c>func_8002880C</c> builds it: the pose of the key before the frame, blended with the pose of the
+    /// next key by <see cref="KeySegment.Weight"/> (every matrix through <see cref="FixedMatrix.Blend"/>). <paramref name="blend"/> false
+    /// shows the earlier key's pose unchanged. Joints of a blended pose are the rest joints carried by the blended matrices, so the bones
+    /// stay on the skinned mesh.
+    /// </summary>
+    public static SkeletonPose AtFrame(
+        ModelSkeleton skeleton, ModelAnimation animation, int frame, SineTable sine, bool blend = true, bool rootMotion = true)
+    {
+        var segment = animation.SegmentAt(frame);
+        var from = Compute(skeleton, animation, segment.From, sine, rootMotion);
+        var weight = blend ? segment.Weight(frame) : 0;
+        if (weight == 0)
+            return from;
+        var to = Compute(skeleton, animation, segment.To, sine, rootMotion);
+
+        var skin = new FixedMatrix[from.Skin.Count];
+        var joints = new (int, int, int)[skin.Length];
+        for (var i = 0; i < skin.Length; i++)
+        {
+            skin[i] = FixedMatrix.Blend(from.Skin[i], to.Skin[i], weight);
+            var rest = skeleton.Bones[i].Local.Origin;
+            joints[i] = i == 0 ? skin[0].Origin : skin[i].TransformPoint(rest.X, rest.Y, rest.Z);
         }
         return new SkeletonPose(skin, joints);
     }

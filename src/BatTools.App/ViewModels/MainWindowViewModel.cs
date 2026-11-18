@@ -131,6 +131,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void Exit() => _window.Exit();
 
+    /// <summary>A viewer that runs something (a playing animation) is stopped when it is replaced.</summary>
+    partial void OnViewerChanged(ViewerViewModel? oldValue, ViewerViewModel newValue) => (oldValue as IDisposable)?.Dispose();
+
     partial void OnSelectedNodeChanged(TreeNodeViewModel? value)
     {
         if (SelectedTab == 0)

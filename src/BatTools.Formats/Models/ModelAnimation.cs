@@ -4,7 +4,42 @@ using System.Globalization;
 namespace BatTools.Formats.Models;
 
 /// <summary>A key list record: the frame of a key and its three event bytes (0 = none).</summary>
-public readonly record struct AnimationKey(byte Frame, byte Event0, byte Event1, byte Event2);
+public readonly record struct AnimationKey(byte Frame, byte Event0, byte Event1, byte Event2)
+{
+    /// <summary>The non-zero event bytes.</summary>
+    public IEnumerable<byte> Events => new[] { Event0, Event1, Event2 }.Where(e => e != 0);
+}
+
+/// <summary>What the game does with an event byte of a key (<c>func_8002847C</c>, "Event bytes" in <c>models.md</c>).</summary>
+public static class AnimationEvents
+{
+    public static string Describe(byte e) => e switch
+    {
+        _ when (e & 0xF0) == 0x90 => $"set event bit {e & 0xF}",
+        _ when (e & 0xF0) == 0xB0 => $"clear event bit {e & 0xF}",
+        0x41 => "set actor flag 0x400",
+        0x42 => "clear actor flag 0x400",
+        0x15 => "set actor flag 0x08",
+        0x1D => "set actor flag 0x08 and a timer",
+        0x1E => "set actor flag 0x40",
+        0xFC => "global mode 1",
+        0xFD => "global mode 2",
+        0xFE => "call func_8009B030, set actor flag 0x100",
+        (byte)'C' => "'C': contact frame marker [guess]",
+        _ => $"event slot value 0x{e:X2}",
+    };
+}
+
+/// <summary>
+/// The two keys around a frame and the frames they sit on: <c>r1, r2, r3, r4</c> of <c>func_800286A4</c>. <see cref="From"/> equals
+/// <see cref="To"/> when there is nothing to blend (a chunk without key list, or a frame past the last key).
+/// </summary>
+public readonly record struct KeySegment(int From, int To, int FromFrame, int ToFrame)
+{
+    /// <summary>Blend weight of the <see cref="To"/> pose in 1/4096 at <paramref name="frame"/>, as <c>func_8002880C</c> computes it.</summary>
+    public int Weight(int frame) =>
+        From == To || frame <= FromFrame ? 0 : frame >= ToFrame ? 4096 : 4096 / (ToFrame - FromFrame + 1) * (frame - FromFrame);
+}
 
 /// <summary>One track: <c>s16 stride, u16 base, u16 scale, u8 samples[keys]</c>; translation tracks read s16 values from +2 instead.</summary>
 /// <param name="Offset">Offset of the track inside the chunk.</param>
@@ -65,6 +100,28 @@ public sealed class ModelAnimation
     public string? Problem { get; }
 
     public int ChunkSize => _source.Length;
+
+    /// <summary>
+    /// The keys to pose and blend at <paramref name="frame"/>: the last key at or before it and the first one after it (the game looks
+    /// for the first key whose frame is greater). Without a key list every frame is a key. On the disc the first key is at frame 0 and
+    /// the last at <see cref="Frames"/>, so a frame below <see cref="Frames"/> always has a next key.
+    /// </summary>
+    public KeySegment SegmentAt(int frame)
+    {
+        if (KeyList.Count == 0)
+        {
+            var key = Math.Clamp(frame, 0, Math.Max(Keys - 1, 0));
+            return new KeySegment(key, key, key, key);
+        }
+        var next = 0;
+        while (next < KeyList.Count && KeyList[next].Frame <= frame)
+            next++;
+        if (next == 0)
+            return new KeySegment(0, 0, KeyList[0].Frame, KeyList[0].Frame);
+        if (next == KeyList.Count)
+            return new KeySegment(next - 1, next - 1, KeyList[next - 1].Frame, KeyList[next - 1].Frame);
+        return new KeySegment(next - 1, next, KeyList[next - 1].Frame, KeyList[next].Frame);
+    }
 
     /// <summary>Frame of key <paramref name="key"/>.</summary>
     public int FrameOf(int key) => KeyList.Count == 0 ? key : KeyList[key].Frame;
