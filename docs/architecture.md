@@ -48,6 +48,12 @@ IRenderBackend { Upload(Mesh), Upload(Texture, Palette), Draw(Scene, Camera, Ren
 - `RenderSettings` carries the PS1 switches: affine mapping on/off, vertex snapping on/off, nearest/linear, 15 bit colour, fog
   (near/far from the level descriptor), semi-transparency modes.
 - Backends: OpenGL (3.3 core, inside an Avalonia `OpenGlControlBase`) and a software rasteriser (derived from `PSXRenderer`).
+- In the app the model and map viewers draw through `ModelScene`: `ModelSceneBuilder` turns a mesh (or a map piece), a pose and the
+  display settings into triangle, outline and bone arrays (model units, unindexed triangles that carry sprite rectangle, uv and colour),
+  `SpriteAtlas` packs all sprites of a texture set into one RGBA texture, `ModelCamera` holds the viewpoint (same placement as the software
+  `ModelRasterizer`; it yields the clip matrix and the rotation for the shader) and `ModelGlRenderer` draws it. A scene depends on the pose
+  and settings only, never on the viewpoint, so orbiting costs no buffer upload. Backface culling, the light level and the outline culling
+  are done in the shaders from the screen-space orientation of each face.
 - Scene content is built by small adapters from format models: `ModelScene` (mesh + skeleton + animation + skin weights),
   `MapScene` (world grid cells + map objects + enemy / light / lift markers), `TexturePageScene` (VRAM view).
 - Coordinates and units follow the game: 12 bit angles (4096 = full turn), 1/4096 fixed point, map cells of 512 units. The

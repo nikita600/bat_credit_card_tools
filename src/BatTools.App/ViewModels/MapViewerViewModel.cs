@@ -114,16 +114,52 @@ public sealed partial class MapViewerViewModel : ViewerViewModel
 
     partial void OnClipHeightChanged(double value) => Render3D();
     partial void OnSelectedSourceChanged(MapTextureSource? value) => Render3D();
-    partial void OnYawChanged(double value) => Render3D();
-    partial void OnPitchChanged(double value) => Render3D();
-    partial void OnZoomFactorChanged(double value) => Render3D();
-    partial void OnPanXChanged(double value) => Render3D();
-    partial void OnPanYChanged(double value) => Render3D();
+    partial void OnYawChanged(double value) => RenderView();
+    partial void OnPitchChanged(double value) => RenderView();
+    partial void OnZoomFactorChanged(double value) => RenderView();
+    partial void OnPanXChanged(double value) => RenderView();
+    partial void OnPanYChanged(double value) => RenderView();
     partial void OnSolidChanged(bool value) => Render3D();
     partial void OnEdgesChanged(bool value) => Render3D();
     partial void OnTexturedChanged(bool value) => Render3D();
     partial void OnCullBackfacesChanged(bool value) => Render3D();
     partial void OnShowUndrawnChanged(bool value) => Render3D();
+
+    /// <summary>A change of the viewpoint only: the bitmap path draws again, the GL view turns its uniforms without any work here.</summary>
+    private void RenderView()
+    {
+        if (!UseOpenGl)
+            Render3D();
+    }
+
+    /// <summary>Draw with OpenGL (off: the software rasteriser into a bitmap). Falls back to off when GL cannot start.</summary>
+    [ObservableProperty]
+    private bool _useOpenGl = true;
+
+    partial void OnUseOpenGlChanged(bool value) => Render3D();
+
+    /// <summary>The GL view could not create its context or shaders (set by the view).</summary>
+    [ObservableProperty]
+    private bool _glFailed;
+
+    partial void OnGlFailedChanged(bool value)
+    {
+        if (value)
+            UseOpenGl = false;
+    }
+
+    /// <summary>GL renderer and version, or why GL could not be used (set by the view).</summary>
+    [ObservableProperty]
+    private string _glStatus = "";
+
+    /// <summary>What the GL view draws; the same instance is rebuilt in place, <see cref="SceneStamp"/> tells when.</summary>
+    [ObservableProperty]
+    private ModelScene? _scene;
+
+    [ObservableProperty]
+    private int _sceneStamp;
+
+    private readonly ModelSceneBuilder _sceneBuilder = new();
 
     /// <summary>Asks the worker for a new 3D picture with the current settings (the newest request wins; see <see cref="FrameRenderer"/>).</summary>
     private void Render3D()
@@ -134,6 +170,14 @@ public sealed partial class MapViewerViewModel : ViewerViewModel
         var overlay = new ModelOverlay(Fit: _fit);
         var vertices = _map.MeshVertices;
         var primitives = _primitives;
+        if (UseOpenGl)
+        {
+            // The GL view draws from the scene; the viewpoint is bound to it separately.
+            var scene = _sceneBuilder.Build(vertices, primitives, settings, textures, overlay);
+            Scene = scene;
+            SceneStamp = scene.Version;
+            return;
+        }
         _frames.Request((buffers, pixels) => ModelRasterizer.Render(vertices, primitives, settings, ImageWidth, ImageHeight, textures, overlay, buffers, pixels));
     }
 

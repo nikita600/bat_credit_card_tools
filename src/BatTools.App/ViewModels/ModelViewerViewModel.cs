@@ -354,11 +354,11 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
         _frames.Stop();
     }
 
-    partial void OnYawChanged(double value) => Render();
-    partial void OnPitchChanged(double value) => Render();
-    partial void OnZoomFactorChanged(double value) => Render();
-    partial void OnPanXChanged(double value) => Render();
-    partial void OnPanYChanged(double value) => Render();
+    partial void OnYawChanged(double value) => RenderView();
+    partial void OnPitchChanged(double value) => RenderView();
+    partial void OnZoomFactorChanged(double value) => RenderView();
+    partial void OnPanXChanged(double value) => RenderView();
+    partial void OnPanYChanged(double value) => RenderView();
     partial void OnSolidChanged(bool value) => Render();
     partial void OnEdgesChanged(bool value) => Render();
     partial void OnCullBackfacesChanged(bool value) => Render();
@@ -367,6 +367,42 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
     partial void OnShowPoseChanged(bool value) => Render();
     partial void OnShowSkeletonChanged(bool value) => Render();
     partial void OnShowWeightsChanged(bool value) => Render();
+
+    /// <summary>A change of the viewpoint only: the bitmap path draws again, the GL view turns its uniforms without any work here.</summary>
+    private void RenderView()
+    {
+        if (!UseOpenGl)
+            Render();
+    }
+
+    /// <summary>Draw with OpenGL (off: the software rasteriser into a bitmap). Falls back to off when GL cannot start.</summary>
+    [ObservableProperty]
+    private bool _useOpenGl = true;
+
+    partial void OnUseOpenGlChanged(bool value) => Render();
+
+    /// <summary>The GL view could not create its context or shaders (set by the view).</summary>
+    [ObservableProperty]
+    private bool _glFailed;
+
+    partial void OnGlFailedChanged(bool value)
+    {
+        if (value)
+            UseOpenGl = false;
+    }
+
+    /// <summary>GL renderer and version, or why GL could not be used (set by the view).</summary>
+    [ObservableProperty]
+    private string _glStatus = "";
+
+    /// <summary>What the GL view draws; the same instance is rebuilt in place, <see cref="SceneStamp"/> tells when.</summary>
+    [ObservableProperty]
+    private ModelScene? _scene;
+
+    [ObservableProperty]
+    private int _sceneStamp;
+
+    private readonly ModelSceneBuilder _sceneBuilder = new();
 
     private void RenderUnlessUpdating()
     {
@@ -382,6 +418,12 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
         {
             Image = null;
             Details = "";
+            if (UseOpenGl)
+            {
+                var empty = _sceneBuilder.Build([], [], new ModelViewSettings());
+                Scene = empty;
+                SceneStamp = empty.Version;
+            }
             return;
         }
 
@@ -389,7 +431,17 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
         var overlay = BuildOverlay(mesh, out var poseNote);
         var settings = new ModelViewSettings((float)Yaw, (float)Pitch, (float)ZoomFactor, Solid, Edges || !Solid, CullBackfaces, ShowUndrawn, Textured, (float)PanX, (float)PanY);
         var textures = TexturesOf(mesh);
-        _frames.Request((buffers, pixels) => ModelRasterizer.Render(mesh, settings, ImageWidth, ImageHeight, textures, overlay, buffers, pixels));
+        if (UseOpenGl)
+        {
+            // The GL view draws from the scene; the viewpoint (yaw, pitch, zoom, pan) is bound to it separately.
+            var scene = _sceneBuilder.Build(mesh.Vertices, mesh.Primitives, settings, textures, overlay);
+            Scene = scene;
+            SceneStamp = scene.Version;
+        }
+        else
+        {
+            _frames.Request((buffers, pixels) => ModelRasterizer.Render(mesh, settings, ImageWidth, ImageHeight, textures, overlay, buffers, pixels));
+        }
         Details = Describe(mesh) + poseNote;
     }
 

@@ -1,0 +1,425 @@
+using System.Runtime.CompilerServices;
+using Silk.NET.OpenGL;
+
+namespace BatTools.Rendering.OpenGL;
+
+/// <summary>
+/// Draws a <see cref="ModelScene"/> with OpenGL 3.3 core or OpenGL ES 3.0 (Avalonia on Windows runs on ANGLE, i.e. ES), so the
+/// shaders use only the syntax both share. The look is the software renderer's: flat grey light from one direction, sprites fetched
+/// texel by texel from the atlas (no filtering), vertex colours for skin weights, cyan outlines, orange bones and yellow joints.
+/// </summary>
+/// <remarks>
+/// Turning, panning and zooming change uniforms only; vertex buffers are uploaded when <see cref="ModelScene.Version"/> changes and the
+/// atlas when its object changes. All calls must come from the thread that owns the GL context.
+/// </remarks>
+public sealed unsafe class ModelGlRenderer : IDisposable
+{
+    private const string FillVertexShader = """
+        layout(location = 0) in vec3 aPos;
+        layout(location = 1) in vec2 aUv;
+        layout(location = 2) in vec4 aRect;
+        layout(location = 3) in vec4 aColour;
+        layout(location = 4) in float aMode;
+        uniform mat4 uClip;
+        out vec3 vModel;
+        out vec2 vUv;
+        out vec4 vColour;
+        flat out vec4 vRect;
+        flat out float vMode;
+        void main() {
+            vModel = aPos;
+            vUv = aUv;
+            vColour = aColour;
+            vRect = aRect;
+            vMode = aMode;
+            gl_Position = uClip * vec4(aPos, 1.0);
+        }
+        """;
+
+    // The light level is computed per pixel from the face normal (the cross product of the screen derivatives of the model position,
+    // so it is flat per triangle), turned into screen space and flipped to face the viewer: the software renderer's Shade().
+    private const string FillFragmentShader = """
+        uniform sampler2D uAtlas;
+        uniform mat3 uRot;
+        in vec3 vModel;
+        in vec2 vUv;
+        in vec4 vColour;
+        flat in vec4 vRect;
+        flat in float vMode;
+        layout(location = 0) out vec4 fragColour;
+
+        float lightLevel() {
+            vec3 n = cross(dFdx(vModel), dFdy(vModel));
+            float len = length(n);
+            if (len == 0.0) return 0.6;
+            vec3 s = uRot * (n / len);
+            if (s.z < 0.0) s = -s;
+            return 0.3 + 0.7 * clamp(dot(s, normalize(vec3(-0.4, -0.5, 0.75))), 0.0, 1.0);
+        }
+
+        void main() {
+            float level = lightLevel();
+            vec3 colour;
+            if (vMode < 0.5) {
+                colour = vec3(floor(level * 230.0) / 255.0);
+            } else if (vMode < 1.5) {
+                ivec2 size = ivec2(vRect.zw);
+                ivec2 texel = clamp(ivec2(vUv * vRect.zw), ivec2(0), size - 1);
+                vec4 texelColour = texelFetch(uAtlas, ivec2(vRect.xy) + texel, 0);
+                if (texelColour.a == 0.0) discard;
+                colour = min(texelColour.rgb * (0.6 + 0.4 * level), vec3(1.0));
+            } else {
+                colour = min(vColour.rgb * (0.45 + 0.55 * level), vec3(1.0));
+            }
+            fragColour = vec4(colour, 1.0);
+        }
+        """;
+
+    // Outline segments. A polygon facing away is moved out of the clip volume here (a GPU cannot cull lines); the normal is
+    // the one the software renderer tests, (v1 - v0) x (v2 - v0), and it faces away when its screen z is positive.
+    private const string EdgeVertexShader = """
+        layout(location = 0) in vec3 aPos;
+        layout(location = 1) in vec3 aNormal;
+        uniform mat4 uClip;
+        uniform mat3 uRot;
+        uniform float uBias;
+        uniform float uCull;
+        void main() {
+            vec4 p = uClip * vec4(aPos, 1.0);
+            p.z -= uBias;
+            if (uCull > 0.5 && (uRot * aNormal).z > 0.0) p = vec4(2.0, 2.0, 2.0, 1.0);
+            gl_Position = p;
+        }
+        """;
+
+    private const string EdgeFragmentShader = """
+        layout(location = 0) out vec4 fragColour;
+        void main() { fragColour = vec4(0.0, 224.0 / 255.0, 1.0, 1.0); }
+        """;
+
+    private const string ColourVertexShader = """
+        layout(location = 0) in vec3 aPos;
+        layout(location = 1) in vec4 aColour;
+        uniform mat4 uClip;
+        uniform float uPointSize;
+        out vec4 vColour;
+        void main() {
+            vColour = aColour;
+            gl_PointSize = uPointSize;
+            gl_Position = uClip * vec4(aPos, 1.0);
+        }
+        """;
+
+    private const string ColourFragmentShader = """
+        in vec4 vColour;
+        layout(location = 0) out vec4 fragColour;
+        void main() { fragColour = vec4(vColour.rgb, 1.0); }
+        """;
+
+    private readonly GL _gl;
+    private readonly bool _es;
+    private readonly Program _fill, _edge, _colour;
+    private readonly Mesh _fillMesh, _edgeMesh, _boneMesh, _jointMesh;
+    private readonly uint _dummyTexture;
+    private uint _atlasTexture;
+    private SpriteAtlas? _atlas;
+    private ModelScene? _uploaded;
+    private int _uploadedVersion = -1;
+    private bool _disposed;
+
+    private ModelGlRenderer(GL gl, bool es)
+    {
+        _gl = gl;
+        _es = es;
+        Info = $"{gl.GetStringS(StringName.Renderer)} · {gl.GetStringS(StringName.Version)}";
+
+        _fill = new Program(gl, es, FillVertexShader, FillFragmentShader, "uClip", "uRot", "uAtlas");
+        _edge = new Program(gl, es, EdgeVertexShader, EdgeFragmentShader, "uClip", "uRot", "uBias", "uCull");
+        _colour = new Program(gl, es, ColourVertexShader, ColourFragmentShader, "uClip", "uPointSize");
+
+        var fillStride = (uint)Unsafe.SizeOf<FillVertex>();
+        _fillMesh = new Mesh(gl, fillStride,
+            new Attribute(0, 3, VertexAttribPointerType.Float, false, 0),
+            new Attribute(1, 2, VertexAttribPointerType.Float, false, 12),
+            new Attribute(2, 4, VertexAttribPointerType.Float, false, 20),
+            new Attribute(3, 4, VertexAttribPointerType.UnsignedByte, true, 36),
+            new Attribute(4, 1, VertexAttribPointerType.Float, false, 40));
+        _edgeMesh = new Mesh(gl, (uint)Unsafe.SizeOf<EdgeVertex>(),
+            new Attribute(0, 3, VertexAttribPointerType.Float, false, 0),
+            new Attribute(1, 3, VertexAttribPointerType.Float, false, 12));
+        var colourStride = (uint)Unsafe.SizeOf<ColourVertex>();
+        _boneMesh = new Mesh(gl, colourStride,
+            new Attribute(0, 3, VertexAttribPointerType.Float, false, 0),
+            new Attribute(1, 4, VertexAttribPointerType.UnsignedByte, true, 12));
+        _jointMesh = new Mesh(gl, colourStride,
+            new Attribute(0, 3, VertexAttribPointerType.Float, false, 0),
+            new Attribute(1, 4, VertexAttribPointerType.UnsignedByte, true, 12));
+
+        _dummyTexture = CreateTexture(1, 1, [255, 255, 255, 255]);
+    }
+
+    /// <summary>GL renderer and version strings, for the status line.</summary>
+    public string Info { get; }
+
+    /// <summary>The first GL error seen while drawing, or null.</summary>
+    public string? LastError { get; private set; }
+
+    /// <summary>Compiles the shaders and creates the buffers; throws <see cref="InvalidOperationException"/> with the compiler log when that fails.</summary>
+    public static ModelGlRenderer Create(GL gl, bool openGlEs) => new(gl, openGlEs);
+
+    public void Render(ModelScene scene, ModelViewSettings view, int framebuffer, int pixelWidth, int pixelHeight, float logicalWidth, float logicalHeight)
+    {
+        if (_disposed || pixelWidth <= 0 || pixelHeight <= 0)
+            return;
+        var gl = _gl;
+        for (var i = 0; i < 8 && gl.GetError() != GLEnum.NoError; i++)
+        {
+            // errors left by earlier GL users of this context are not ours
+        }
+        gl.BindFramebuffer(FramebufferTarget.Framebuffer, (uint)framebuffer);
+        gl.Viewport(0, 0, (uint)pixelWidth, (uint)pixelHeight);
+        gl.Disable(EnableCap.ScissorTest);
+        gl.Disable(EnableCap.Blend);
+        gl.Enable(EnableCap.DepthTest);
+        gl.DepthMask(true);
+        gl.DepthFunc(DepthFunction.Less);
+        gl.ClearColor(0x20 / 255f, 0x24 / 255f, 0x2A / 255f, 1f);
+        if (!_es)
+            gl.ClearDepth(1.0); // glClearDepth does not exist in ES, where the default (1.0) is used
+        gl.Clear((uint)(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit));
+        if (!_es)
+            gl.Enable(EnableCap.ProgramPointSize); // ES always honours gl_PointSize
+
+        Upload(scene);
+        if (scene.IsEmpty)
+        {
+            CheckError();
+            return;
+        }
+
+        var camera = new ModelCamera(view, scene.FitMin, scene.FitMax, scene.DepthRadius, logicalWidth, logicalHeight);
+        var clip = camera.ClipMatrix();
+        var rotation = camera.RotationMatrix();
+        var settings = scene.Settings;
+
+        if (scene.FillCount > 0)
+        {
+            gl.UseProgram(_fill.Id);
+            gl.UniformMatrix4(_fill.Uniform("uClip"), false, clip);
+            gl.UniformMatrix3(_fill.Uniform("uRot"), false, rotation);
+            gl.ActiveTexture(TextureUnit.Texture0);
+            gl.BindTexture(TextureTarget.Texture2D, _atlasTexture != 0 ? _atlasTexture : _dummyTexture);
+            gl.Uniform1(_fill.Uniform("uAtlas"), 0);
+            // The software renderer drops polygons whose screen winding is clockwise on the y-down screen, which is counter clockwise
+            // after the y flip of clip space: with the default front face (counter clockwise) these are the back faces.
+            if (settings.CullBackfaces)
+            {
+                gl.Enable(EnableCap.CullFace);
+                gl.CullFace(TriangleFace.Back);
+                gl.FrontFace(FrontFaceDirection.Ccw);
+            }
+            else
+            {
+                gl.Disable(EnableCap.CullFace);
+            }
+            gl.BindVertexArray(_fillMesh.Vao);
+            gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)scene.FillCount);
+            gl.Disable(EnableCap.CullFace);
+        }
+
+        if (scene.EdgeCount > 0)
+        {
+            gl.UseProgram(_edge.Id);
+            gl.UniformMatrix4(_edge.Uniform("uClip"), false, clip);
+            gl.UniformMatrix3(_edge.Uniform("uRot"), false, rotation);
+            gl.Uniform1(_edge.Uniform("uCull"), settings.CullBackfaces ? 1f : 0f);
+            if (settings.Solid)
+            {
+                // Over the faces they outline: pass at equal depth, with a small push towards the viewer (the software bias).
+                gl.Uniform1(_edge.Uniform("uBias"), camera.EdgeDepthBias);
+                gl.DepthFunc(DepthFunction.Lequal);
+            }
+            else
+            {
+                // Pure wireframe hides nothing.
+                gl.Uniform1(_edge.Uniform("uBias"), 0f);
+                gl.Disable(EnableCap.DepthTest);
+            }
+            gl.BindVertexArray(_edgeMesh.Vao);
+            gl.DrawArrays(PrimitiveType.Lines, 0, (uint)scene.EdgeCount);
+            gl.Enable(EnableCap.DepthTest);
+            gl.DepthFunc(DepthFunction.Less);
+        }
+
+        if (scene.BoneCount > 0)
+        {
+            // Bones and joints are always on top.
+            gl.Disable(EnableCap.DepthTest);
+            gl.UseProgram(_colour.Id);
+            gl.UniformMatrix4(_colour.Uniform("uClip"), false, clip);
+            gl.Uniform1(_colour.Uniform("uPointSize"), 1f);
+            gl.BindVertexArray(_boneMesh.Vao);
+            gl.DrawArrays(PrimitiveType.Lines, 0, (uint)scene.BoneCount);
+            gl.Uniform1(_colour.Uniform("uPointSize"), 5f);
+            gl.BindVertexArray(_jointMesh.Vao);
+            gl.DrawArrays(PrimitiveType.Points, 0, (uint)scene.JointCount);
+            gl.Enable(EnableCap.DepthTest);
+        }
+
+        gl.BindVertexArray(0);
+        gl.UseProgram(0);
+        CheckError();
+    }
+
+    private void Upload(ModelScene scene)
+    {
+        if (!ReferenceEquals(scene.Atlas, _atlas))
+        {
+            if (_atlasTexture != 0)
+                _gl.DeleteTexture(_atlasTexture);
+            _atlasTexture = scene.Atlas is { } atlas ? CreateTexture(atlas.Width, atlas.Height, atlas.Rgba) : 0;
+            _atlas = scene.Atlas;
+        }
+        if (ReferenceEquals(scene, _uploaded) && scene.Version == _uploadedVersion)
+            return;
+        _fillMesh.Upload(_gl, scene.Fill);
+        _edgeMesh.Upload(_gl, scene.Edges);
+        _boneMesh.Upload(_gl, scene.Bones);
+        _jointMesh.Upload(_gl, scene.Joints);
+        _uploaded = scene;
+        _uploadedVersion = scene.Version;
+    }
+
+    private uint CreateTexture(int width, int height, ReadOnlySpan<byte> rgba)
+    {
+        var id = _gl.GenTexture();
+        _gl.BindTexture(TextureTarget.Texture2D, id);
+        _gl.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
+        _gl.TexImage2D(TextureTarget.Texture2D, 0, InternalFormat.Rgba8, (uint)width, (uint)height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, rgba);
+        _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
+        _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Nearest);
+        _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+        _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+        return id;
+    }
+
+    private void CheckError()
+    {
+        var error = _gl.GetError();
+        if (error != GLEnum.NoError && LastError is null)
+            LastError = error.ToString();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _fill.Dispose(_gl);
+        _edge.Dispose(_gl);
+        _colour.Dispose(_gl);
+        _fillMesh.Dispose(_gl);
+        _edgeMesh.Dispose(_gl);
+        _boneMesh.Dispose(_gl);
+        _jointMesh.Dispose(_gl);
+        if (_atlasTexture != 0)
+            _gl.DeleteTexture(_atlasTexture);
+        _gl.DeleteTexture(_dummyTexture);
+    }
+
+    private readonly record struct Attribute(uint Index, int Size, VertexAttribPointerType Type, bool Normalized, int Offset);
+
+    /// <summary>A vertex array object with its buffer; the attribute layout is fixed at creation.</summary>
+    private sealed class Mesh
+    {
+        private readonly uint _vbo;
+
+        public Mesh(GL gl, uint stride, params Attribute[] attributes)
+        {
+            Vao = gl.GenVertexArray();
+            _vbo = gl.GenBuffer();
+            gl.BindVertexArray(Vao);
+            gl.BindBuffer(BufferTargetARB.ArrayBuffer, _vbo);
+            foreach (var a in attributes)
+            {
+                gl.EnableVertexAttribArray(a.Index);
+                gl.VertexAttribPointer(a.Index, a.Size, a.Type, a.Normalized, stride, (void*)a.Offset);
+            }
+            gl.BindVertexArray(0);
+        }
+
+        public uint Vao { get; }
+
+        public void Upload<T>(GL gl, ReadOnlySpan<T> data) where T : unmanaged
+        {
+            gl.BindBuffer(BufferTargetARB.ArrayBuffer, _vbo);
+            // A new store each time: the old one may still be in use by the previous frame (this "orphans" it).
+            gl.BufferData(BufferTargetARB.ArrayBuffer, data, BufferUsageARB.DynamicDraw);
+        }
+
+        public void Dispose(GL gl)
+        {
+            gl.DeleteBuffer(_vbo);
+            gl.DeleteVertexArray(Vao);
+        }
+    }
+
+    /// <summary>A linked shader program with its uniform locations.</summary>
+    private sealed class Program
+    {
+        private readonly Dictionary<string, int> _uniforms = [];
+
+        public Program(GL gl, bool es, string vertex, string fragment, params string[] uniforms)
+        {
+            // GLSL ES wants an explicit precision in fragment shaders; desktop core takes neither.
+            var header = es ? "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n" : "#version 330 core\n";
+            var v = Compile(gl, ShaderType.VertexShader, header + vertex);
+            uint f;
+            try
+            {
+                f = Compile(gl, ShaderType.FragmentShader, header + fragment);
+            }
+            catch
+            {
+                gl.DeleteShader(v);
+                throw;
+            }
+            Id = gl.CreateProgram();
+            gl.AttachShader(Id, v);
+            gl.AttachShader(Id, f);
+            gl.LinkProgram(Id);
+            gl.DeleteShader(v);
+            gl.DeleteShader(f);
+            gl.GetProgram(Id, ProgramPropertyARB.LinkStatus, out var linked);
+            if (linked == 0)
+            {
+                var log = gl.GetProgramInfoLog(Id);
+                gl.DeleteProgram(Id);
+                throw new InvalidOperationException($"GL program link failed: {log}");
+            }
+            foreach (var name in uniforms)
+                _uniforms[name] = gl.GetUniformLocation(Id, name);
+        }
+
+        public uint Id { get; }
+
+        public int Uniform(string name) => _uniforms[name];
+
+        public void Dispose(GL gl) => gl.DeleteProgram(Id);
+
+        private static uint Compile(GL gl, ShaderType type, string source)
+        {
+            var shader = gl.CreateShader(type);
+            gl.ShaderSource(shader, source);
+            gl.CompileShader(shader);
+            gl.GetShader(shader, ShaderParameterName.CompileStatus, out var ok);
+            if (ok == 0)
+            {
+                var log = gl.GetShaderInfoLog(shader);
+                gl.DeleteShader(shader);
+                throw new InvalidOperationException($"GL {type} compile failed: {log}");
+            }
+            return shader;
+        }
+    }
+}

@@ -362,11 +362,19 @@
           <GridSplitter Grid.Column="1" Width="4" ResizeDirection="Columns"
                         Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
           <Grid Grid.Column="2" RowDefinitions="*,Auto,280">
-            <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-              <v:PixelImageView Image="{Binding Image}" Zoom="1" ShowRects="False"
-                                Orbit="True" Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
-                                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
-            </ScrollViewer>
+            <Grid Grid.Row="0">
+              <ScrollViewer IsVisible="{Binding !UseOpenGl}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                <v:PixelImageView Image="{Binding Image}" Zoom="1" ShowRects="False"
+                                  Orbit="True" Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
+                                  HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
+              </ScrollViewer>
+              <v:ModelGlView IsVisible="{Binding UseOpenGl}" Margin="12"
+                             Scene="{Binding Scene}" SceneStamp="{Binding SceneStamp}"
+                             Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
+                             GlFailed="{Binding GlFailed}" GlStatus="{Binding GlStatus}" />
+              <v:OrbitSurface IsVisible="{Binding UseOpenGl}" Margin="12"
+                             Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}" />
+            </Grid>
             <GridSplitter Grid.Row="1" Height="4" ResizeDirection="Rows" HorizontalAlignment="Stretch"
                           Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
             <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
@@ -377,6 +385,10 @@
                 <CheckBox Content="Textures" IsChecked="{Binding Textured}" IsEnabled="{Binding HasTextures}" />
                 <CheckBox Content="Cull back faces" IsChecked="{Binding CullBackfaces}" />
                 <CheckBox Content="Show undrawn (handlers 0x11, 0x1A, 0x1C)" IsChecked="{Binding ShowUndrawn}" />
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" Spacing="12">
+                <CheckBox Content="OpenGL" IsChecked="{Binding UseOpenGl}" IsEnabled="{Binding !GlFailed}" />
+                <TextBlock Text="{Binding GlStatus}" VerticalAlignment="Center" Opacity="0.6" TextWrapping="Wrap" />
               </StackPanel>
               <StackPanel Orientation="Horizontal" Spacing="12">
                 <Button Content="Export glTF…" Command="{Binding ExportGltfCommand}" />
@@ -443,11 +455,19 @@
         <TabControl>
           <TabItem Header="3D">
             <Grid RowDefinitions="*,Auto,240">
-              <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-                <v:PixelImageView Image="{Binding Image3D}" Zoom="1" ShowRects="False"
-                                  Orbit="True" Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
-                                  HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
-              </ScrollViewer>
+              <Grid Grid.Row="0">
+                <ScrollViewer IsVisible="{Binding !UseOpenGl}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                  <v:PixelImageView Image="{Binding Image3D}" Zoom="1" ShowRects="False"
+                                    Orbit="True" Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
+                                    HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
+                </ScrollViewer>
+                <v:ModelGlView IsVisible="{Binding UseOpenGl}" Margin="12"
+                               Scene="{Binding Scene}" SceneStamp="{Binding SceneStamp}"
+                               Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
+                               GlFailed="{Binding GlFailed}" GlStatus="{Binding GlStatus}" />
+                <v:OrbitSurface IsVisible="{Binding UseOpenGl}" Margin="12"
+                               Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}" />
+              </Grid>
               <GridSplitter Grid.Row="1" Height="4" ResizeDirection="Rows" HorizontalAlignment="Stretch"
                             Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
               <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
@@ -458,6 +478,10 @@
                     <CheckBox Content="Textures" IsChecked="{Binding Textured}" IsEnabled="{Binding HasTextures}" />
                     <CheckBox Content="Cull back faces" IsChecked="{Binding CullBackfaces}" />
                     <CheckBox Content="Show undrawn (handlers 0x11, 0x1A, 0x1C)" IsChecked="{Binding ShowUndrawn}" />
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal" Spacing="12">
+                    <CheckBox Content="OpenGL" IsChecked="{Binding UseOpenGl}" IsEnabled="{Binding !GlFailed}" />
+                    <TextBlock Text="{Binding GlStatus}" VerticalAlignment="Center" Opacity="0.6" TextWrapping="Wrap" />
                   </StackPanel>
                   <Grid ColumnDefinitions="90,*">
                     <TextBlock Text="Height clip" VerticalAlignment="Center" />

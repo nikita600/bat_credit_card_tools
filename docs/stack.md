@@ -16,7 +16,12 @@ DirectX is Windows only, which defeats the cross-platform goal. Avalonia hosts a
 dependency in our code).
 
 - Target **OpenGL 3.3 core** (macOS stops at 4.1 and OpenGL is deprecated there, so nothing newer is assumed).
-- GL bindings: **Silk.NET.OpenGL** or the OpenTK bindings (**open**); Avalonia's own `GlInterface` is a low level fallback.
+- GL bindings: **Silk.NET.OpenGL** 2.23.0 (decided 2026-11-18; only the GL API is used, no Silk windowing). `GL.GetApi` takes
+  the context's `GetProcAddress` from Avalonia's `GlInterface`. Avalonia on Windows runs on ANGLE, i.e. an **OpenGL ES 3.0**
+  context, not desktop GL, so the shaders are written in the syntax shared by GLSL 3.30 core and GLSL ES 3.00 and the renderer
+  chooses the `#version` header from `OpenGlControlBase.GlVersion.Type`. Calls that exist only on desktop (`glClearDepth`, the
+  program point size switch) are guarded. Checked offscreen (hidden GLFW window, both a 3.3 core and an ES 3.0 context) against
+  the software renderer; the control inside Avalonia 12.1.6 builds, a run on the author's machine is still to confirm.
 - The PS1 look (affine texture mapping, vertex snapping to a grid, 15 bit colour, nearest filtering, CLUT lookup) is done in
   shaders. The game's textures are indexed (4/8 bit + CLUT), so the shader samples the index texture and the palette
   separately; this also makes live palette editing cheap.

@@ -30,7 +30,11 @@ earlier steps.
 - [ ] SPU ADPCM decoder, `SFX0` bank browser with playback and WAV export (envelope fields shown, not baked in).
 
 ## M4: 3D viewer
-- [ ] Render backend interface, OpenGL backend with PS1 shader switches, port of the software rasteriser as reference.
+- [x] OpenGL renderer for the model and map viewers (`ModelGlRenderer`, `ModelSceneBuilder`, `ModelCamera`, `SpriteAtlas`; GL 3.3 core
+  and ES 3.0): same look as the software rasteriser (flat light, nearest sprite texels from one atlas, vertex colours, outlines, bones),
+  turning and zooming change uniforms only. The software rasteriser stays as the reference and the fallback (checkbox "OpenGL").
+- [x] Software rasteriser: edge-function fill, parallel bands, reused buffers, frames drawn on a worker thread (newest request wins).
+- [ ] Render backend interface and PS1 shader switches (affine mapping, vertex snapping, 15 bit colour, fog, semi-transparency, CLUT in the shader).
 - [x] Model viewer, geometry: `ModelForm` / `ModelMesh` reader, `ModelRasterizer` (software, orthographic, flat shading, wireframe), Models group in the Assets tab.
 - [x] Model viewer, textures: sprite table of the set (`ModelUv`), 4 / 8 bpp palettes, uv corners from the render command table of the EXE (`ExeInfo`).
 - [ ] Model viewer: sets from other archives, `w` models, Gouraud colour records, semi-transparency.

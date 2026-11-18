@@ -49,12 +49,7 @@ public sealed class PixelImageView : Control
     public static readonly StyledProperty<double> PanYProperty =
         AvaloniaProperty.Register<PixelImageView, double>(nameof(PanY), defaultBindingMode: Avalonia.Data.BindingMode.TwoWay);
 
-    private const double DegreesPerPixel = 0.5;
-    private const double WheelZoomStep = 1.1;
-    private const double MinViewZoom = 0.25, MaxViewZoom = 4;
-
-    private Point? _dragFrom;
-    private bool _panning;
+    private readonly OrbitDrag _drag = new();
 
     private static readonly IBrush CheckerLight = new SolidColorBrush(Color.FromRgb(0x5A, 0x5A, 0x5A));
     private static readonly IBrush CheckerDark = new SolidColorBrush(Color.FromRgb(0x44, 0x44, 0x44));
@@ -85,43 +80,27 @@ public sealed class PixelImageView : Control
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        if (!Orbit)
-            return;
-        var properties = e.GetCurrentPoint(this).Properties;
-        if (!properties.IsLeftButtonPressed && !properties.IsMiddleButtonPressed)
-            return;
-        _panning = properties.IsMiddleButtonPressed;
-        _dragFrom = e.GetPosition(this);
-        e.Pointer.Capture(this);
-        e.Handled = true;
+        if (Orbit)
+            _drag.Begin(this, e);
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        if (_dragFrom is not { } from)
+        double yaw = Yaw, pitch = Pitch, panX = PanX, panY = PanY;
+        if (!_drag.Move(this, e, ref yaw, ref pitch, ref panX, ref panY))
             return;
-        var now = e.GetPosition(this);
-        if (_panning)
-        {
-            PanX += now.X - from.X;
-            PanY += now.Y - from.Y;
-            _dragFrom = now;
-            return;
-        }
-        var yaw = Yaw + (now.X - from.X) * DegreesPerPixel;
-        Yaw = yaw - Math.Floor((yaw + 180) / 360) * 360; // wrap into [-180, 180)
-        Pitch = Math.Clamp(Pitch + (now.Y - from.Y) * DegreesPerPixel, -90, 90);
-        _dragFrom = now;
+        // Only what changed is written, so a turn does not re-render for an unchanged pan and the other way round.
+        if (panX != PanX) PanX = panX;
+        if (panY != PanY) PanY = panY;
+        if (yaw != Yaw) Yaw = yaw;
+        if (pitch != Pitch) Pitch = pitch;
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
-        if (_dragFrom is null)
-            return;
-        _dragFrom = null;
-        e.Pointer.Capture(null);
+        _drag.End(e);
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
@@ -129,7 +108,7 @@ public sealed class PixelImageView : Control
         base.OnPointerWheelChanged(e);
         if (!Orbit)
             return;
-        ViewZoom = Math.Clamp(ViewZoom * Math.Pow(WheelZoomStep, e.Delta.Y), MinViewZoom, MaxViewZoom);
+        ViewZoom = OrbitDrag.Wheel(ViewZoom, e);
         e.Handled = true;
     }
 
