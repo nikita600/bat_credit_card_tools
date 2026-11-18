@@ -13,7 +13,7 @@ earlier steps.
 - [x] `IGameFiles`: BIN/CUE reader (Mode 2 Form 1 sectors, ISO9660). Form 2 (XA / STR) sectors are read as 2048 bytes for now.
 - [ ] `IGameFiles`: extracted directory; raw sector access for XA / STR.
 - [x] MCD directory, IFF chunk walker.
-- [ ] LZNP unpacker.
+- [x] LZNP unpacker (`LznpDecoder`; check against the user's disc still to do with the opt-in disc tests).
 - [ ] CLI: `list`, `extract` (to a user-chosen folder), `scan` (the checks of `tools/scan_formats.py` in the research repo).
 - [ ] Opt-in disc tests; synthetic fixtures for the unit tests.
 - [x] App: menu (File: Open BIN/CUE, Close, Exit; About), file tree (disc folders -> MCD sub files -> FORM chunks), hex view as
