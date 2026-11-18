@@ -1,3 +1,4 @@
+using BatTools.Formats.Clues;
 using BatTools.Formats.Demos;
 using BatTools.Formats.Enemies;
 using BatTools.Formats.Levels;
@@ -29,6 +30,8 @@ public static class AssetKinds
         new("Vehicles", "Vehicle table VCFG: 20 records of 32 bytes (INGAME.MCD)", (name, _) => VehicleTable.IsVehicleTableName(name)),
         new("Enemy types", "Enemy type file NMES: action tables and animations, 48 records of 210 bytes (INGAME.MCD)",
             (name, _) => EnemyTypeFile.IsEnemyTypeName(name)),
+        new("Clues", "Clue / event records CLU1..3 of CLUE.MCD: events, groups, positions (20-byte records)",
+            (name, _) => ClueFile.IsClueName(name)),
         new("Levels", "Level descriptors LEVDATA.BND: FORM LEVL, one 340 byte record per level",
             (_, header) => LevelDescriptors.IsLevelForm(header)),
         new("World grids", "World grid CMAP: 128 x 128 cell words, which map piece lies where (district archives)",

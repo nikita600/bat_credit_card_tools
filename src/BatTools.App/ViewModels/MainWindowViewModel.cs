@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using BatTools.App.Services;
+using BatTools.Formats.Clues;
 using BatTools.Formats.Demos;
 using BatTools.Formats.Disc;
 using BatTools.Formats.Enemies;
@@ -268,6 +269,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             catch (InvalidDataException exception)
             {
                 return new MessageViewerViewModel(node.Path, $"Cannot read the level descriptors: {exception.Message}");
+            }
+        }
+        if (node.Kind is NodeKind.McdSubFile && ClueFile.IsClueName(node.Name))
+        {
+            try
+            {
+                return new ClueViewerViewModel(node, ClueFile.Read(bytes.Span));
+            }
+            catch (InvalidDataException exception)
+            {
+                return new MessageViewerViewModel(node.Path, $"Cannot read the clue records: {exception.Message}");
             }
         }
         return new HexViewerViewModel(node, bytes);
