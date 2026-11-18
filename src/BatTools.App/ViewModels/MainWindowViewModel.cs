@@ -3,6 +3,7 @@ using BatTools.App.Services;
 using BatTools.Formats.Demos;
 using BatTools.Formats.Disc;
 using BatTools.Formats.Enemies;
+using BatTools.Formats.Levels;
 using BatTools.Formats.Pictures;
 using BatTools.Formats.Textures;
 using BatTools.Formats.Vehicles;
@@ -256,6 +257,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             catch (InvalidDataException exception)
             {
                 return new MessageViewerViewModel(node.Path, $"Cannot read the tint table: {exception.Message}");
+            }
+        }
+        if (node.Kind is NodeKind.File or NodeKind.McdSubFile && LevelDescriptors.IsLevelForm(bytes.Span))
+        {
+            try
+            {
+                return new LevelViewerViewModel(node, LevelDescriptors.Read(bytes.Span));
+            }
+            catch (InvalidDataException exception)
+            {
+                return new MessageViewerViewModel(node.Path, $"Cannot read the level descriptors: {exception.Message}");
             }
         }
         return new HexViewerViewModel(node, bytes);

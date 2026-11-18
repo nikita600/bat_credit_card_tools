@@ -1,5 +1,6 @@
 using BatTools.Formats.Demos;
 using BatTools.Formats.Enemies;
+using BatTools.Formats.Levels;
 using BatTools.Formats.Pictures;
 using BatTools.Formats.Textures;
 using BatTools.Formats.Vehicles;
@@ -28,6 +29,8 @@ public static class AssetKinds
         new("Vehicles", "Vehicle table VCFG: 20 records of 32 bytes (INGAME.MCD)", (name, _) => VehicleTable.IsVehicleTableName(name)),
         new("Enemy types", "Enemy type file NMES: action tables and animations, 48 records of 210 bytes (INGAME.MCD)",
             (name, _) => EnemyTypeFile.IsEnemyTypeName(name)),
+        new("Levels", "Level descriptors LEVDATA.BND: FORM LEVL, one 340 byte record per level",
+            (_, header) => LevelDescriptors.IsLevelForm(header)),
         new("World grids", "World grid CMAP: 128 x 128 cell words, which map piece lies where (district archives)",
             (name, _) => WorldGrid.IsWorldGridName(name)),
         new("Tint tables", "Piece colour table TINT: 32 colour factors {r, g, b, 0} (district archives)",

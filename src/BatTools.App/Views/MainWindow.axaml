@@ -217,6 +217,35 @@
       </DockPanel>
     </DataTemplate>
 
+    <DataTemplate DataType="vm:LevelViewerViewModel">
+      <DockPanel>
+        <Border DockPanel.Dock="Top" Padding="12,8" BorderThickness="0,0,0,1"
+                BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+          <StackPanel Spacing="2">
+            <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding Summary}" Opacity="0.7" />
+          </StackPanel>
+        </Border>
+        <Grid ColumnDefinitions="200,Auto,*">
+          <ListBox Grid.Column="0" ItemsSource="{Binding Levels}" SelectedItem="{Binding SelectedLevel}">
+            <ListBox.ItemTemplate>
+              <DataTemplate DataType="vm:LevelItem">
+                <StackPanel>
+                  <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                  <TextBlock Text="{Binding Detail}" Opacity="0.6" FontSize="12" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <GridSplitter Grid.Column="1" Width="4" ResizeDirection="Columns"
+                        Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
+          <ScrollViewer Grid.Column="2" HorizontalScrollBarVisibility="Auto">
+            <SelectableTextBlock Text="{Binding Details}" Classes="mono" Margin="12" />
+          </ScrollViewer>
+        </Grid>
+      </DockPanel>
+    </DataTemplate>
+
     <DataTemplate DataType="vm:PictureViewerViewModel">
       <DockPanel>
         <Border DockPanel.Dock="Top" Padding="12,8" BorderThickness="0,0,0,1"
