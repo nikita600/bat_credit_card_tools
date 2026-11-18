@@ -22,7 +22,8 @@ earlier steps.
 
 ## M2: pictures and text
 - [ ] Texture pages: `B`/`T`/`C`, 4 and 8 bit with palettes, VRAM-style page view, PNG export.
-- [ ] LZNP raw pictures (loading screens), `ZOOM` and `GFXC` Batcomputer pictures.
+- [x] LZNP pictures (loading screens, language banners, `WARN` / `SOON` TIMs): Pictures group in the Assets tab, picture viewer.
+- [ ] `ZOOM` and `GFXC` Batcomputer pictures; PNG export.
 - [ ] Localised text tables.
 
 ## M3: sound

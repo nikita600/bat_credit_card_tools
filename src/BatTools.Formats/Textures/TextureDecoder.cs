@@ -15,6 +15,13 @@ public static class TextureDecoder
         return 0xFF000000u | Widen(raw & 0x1F) << 16 | Widen((raw >> 5) & 0x1F) << 8 | Widen((raw >> 10) & 0x1F);
     }
 
+    /// <summary>PS1 BGR555 to opaque ARGB for direct-colour pictures: raw 0 is black, bit 15 (the STP bit) is ignored.</summary>
+    public static uint ToOpaqueArgb(ushort raw)
+    {
+        static uint Widen(int v) => (uint)((v << 3) | (v >> 2));
+        return 0xFF000000u | Widen(raw & 0x1F) << 16 | Widen((raw >> 5) & 0x1F) << 8 | Widen((raw >> 10) & 0x1F);
+    }
+
     /// <summary>Greyscale ramp used when a page has no CLUT: index 0 transparent, others opaque.</summary>
     public static uint[] GreyRamp(int depth)
     {

@@ -1,3 +1,4 @@
+using BatTools.Formats.Pictures;
 using BatTools.Formats.Textures;
 
 namespace BatTools.App.Services;
@@ -17,5 +18,6 @@ public static class AssetKinds
     public static IReadOnlyList<AssetKind> All { get; } =
     [
         new("Textures", "Texture pages: FORM _GFX (B / T / C chunks)", TexturePageSet.IsTextureForm),
+        new("Pictures", "LZNP pictures: loading screens, language banners, WARN / SOON", LoadPictures.IsPackedPicture),
     ];
 }

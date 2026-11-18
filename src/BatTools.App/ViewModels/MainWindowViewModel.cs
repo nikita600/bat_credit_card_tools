@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using BatTools.App.Services;
 using BatTools.Formats.Disc;
+using BatTools.Formats.Pictures;
 using BatTools.Formats.Textures;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -185,6 +186,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             catch (InvalidDataException exception)
             {
                 return new MessageViewerViewModel(node.Path, $"Cannot read the texture form: {exception.Message}");
+            }
+        }
+        if (node.Kind is NodeKind.File or NodeKind.McdSubFile && LoadPictures.IsPackedPicture(bytes.Span))
+        {
+            try
+            {
+                return new PictureViewerViewModel(node, LoadPictures.Read(bytes.Span), bytes.Length);
+            }
+            catch (InvalidDataException exception)
+            {
+                return new MessageViewerViewModel(node.Path, $"Cannot read the picture: {exception.Message}");
             }
         }
         return new HexViewerViewModel(node, bytes);
