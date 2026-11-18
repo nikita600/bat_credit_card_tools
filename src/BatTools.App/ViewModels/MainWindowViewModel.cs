@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using BatTools.App.Services;
+using BatTools.Formats.Demos;
 using BatTools.Formats.Disc;
 using BatTools.Formats.Enemies;
 using BatTools.Formats.Pictures;
@@ -221,6 +222,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             catch (InvalidDataException exception)
             {
                 return new MessageViewerViewModel(node.Path, $"Cannot read the enemy type file: {exception.Message}");
+            }
+        }
+        if (node.Kind is NodeKind.File && DemoRecording.IsDemoName(node.Name))
+        {
+            try
+            {
+                return new DemoViewerViewModel(node, DemoRecording.Read(bytes.Span));
+            }
+            catch (InvalidDataException exception)
+            {
+                return new MessageViewerViewModel(node.Path, $"Cannot read the demo: {exception.Message}");
             }
         }
         return new HexViewerViewModel(node, bytes);

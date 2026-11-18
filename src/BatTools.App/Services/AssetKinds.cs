@@ -1,3 +1,4 @@
+using BatTools.Formats.Demos;
 using BatTools.Formats.Enemies;
 using BatTools.Formats.Pictures;
 using BatTools.Formats.Textures;
@@ -26,5 +27,7 @@ public static class AssetKinds
         new("Vehicles", "Vehicle table VCFG: 20 records of 32 bytes (INGAME.MCD)", (name, _) => VehicleTable.IsVehicleTableName(name)),
         new("Enemy types", "Enemy type file NMES: action tables and animations, 48 records of 210 bytes (INGAME.MCD)",
             (name, _) => EnemyTypeFile.IsEnemyTypeName(name)),
+        new("Demos", "Attract mode recordings MISC/DEMOn.BIN: 256 entries of pad word and frame count",
+            (name, _) => DemoRecording.IsDemoName(name)),
     ];
 }
