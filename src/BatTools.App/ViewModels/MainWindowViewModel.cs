@@ -31,6 +31,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private DiscImageFiles? _image;
     private int _selectionVersion;
     private (IReadOnlyList<int>? Flags, string? Note, SineTable? Sine)? _exeData;
+    private IReadOnlyList<TextureFormEntry>? _discTextureForms;
 
     public MainWindowViewModel(IWindowServices window) => _window = window;
 
@@ -113,6 +114,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         _selectionVersion++;
         _exeData = null;
+        _discTextureForms = null;
         SelectedNode = null;
         SelectedAssetNode = null;
         Roots.Clear();
@@ -187,7 +189,12 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                 return (content, files is not null ? LoadModelTextures(files, node, content) : null);
             });
             if (version == _selectionVersion)
-                Viewer = CreateViewer(node, bytes, textures);
+            {
+                var viewer = CreateViewer(node, bytes, textures);
+                if (viewer is ModelViewerViewModel models)
+                    models.PickSavePath = name => _window.PickSaveFileAsync("Export glTF", name, "glb", "Binary glTF (*.glb)");
+                Viewer = viewer;
+            }
         }
         catch (Exception exception)
         {
@@ -376,7 +383,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             var (flags, note, sine) = _exeData ??= ReadExeData(files);
-            return ModelTextureLoader.Load(files, node.Path, ModelForm.Read(bytes.Span), flags, note, sine);
+            return ModelTextureLoader.Load(files, node.Path, ModelForm.Read(bytes.Span), flags, note, sine,
+                () => _discTextureForms ??= ModelTextureLoader.ScanDisc(files));
         }
         catch (Exception exception) when (exception is InvalidDataException or IOException)
         {

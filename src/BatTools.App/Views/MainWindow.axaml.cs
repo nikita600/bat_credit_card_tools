@@ -24,6 +24,18 @@ public partial class MainWindow : Window, IWindowServices
         return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
 
+    public async Task<string?> PickSaveFileAsync(string title, string suggestedName, string extension, string description)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = title,
+            SuggestedFileName = suggestedName,
+            DefaultExtension = extension,
+            FileTypeChoices = [new FilePickerFileType(description) { Patterns = [$"*.{extension}"] }],
+        });
+        return file?.TryGetLocalPath();
+    }
+
     public Task ShowAboutAsync() => new AboutWindow().ShowDialog(this);
 
     public void Exit() => Close();

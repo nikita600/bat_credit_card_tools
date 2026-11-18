@@ -369,6 +369,10 @@
                 <CheckBox Content="Cull back faces" IsChecked="{Binding CullBackfaces}" />
                 <CheckBox Content="Show undrawn (handlers 0x11, 0x1A, 0x1C)" IsChecked="{Binding ShowUndrawn}" />
               </StackPanel>
+              <StackPanel Orientation="Horizontal" Spacing="12">
+                <Button Content="Export glTF…" Command="{Binding ExportGltfCommand}" />
+                <TextBlock Text="{Binding ExportStatus}" VerticalAlignment="Center" Opacity="0.8" TextWrapping="Wrap" />
+              </StackPanel>
               <Grid ColumnDefinitions="60,*" RowDefinitions="Auto,Auto,Auto">
                 <TextBlock Grid.Row="0" Text="Yaw" VerticalAlignment="Center" />
                 <Slider Grid.Row="0" Grid.Column="1" Minimum="-180" Maximum="180" Value="{Binding Yaw}" />

@@ -47,7 +47,7 @@ public class ModelTextureTests
 
     // --- sprite tables ---
 
-    private static TexturePage Page(string key, int bounds) =>
+    internal static TexturePage Page(string key, int bounds) =>
         new(key, key[0] - '0', key[1], key[2], null, null,
             Enumerable.Range(0, bounds).Select(i => new TextureBound((byte)i, 0, 1, 1, 0, 0)).ToList());
 
@@ -61,6 +61,32 @@ public class ModelTextureTests
         Assert.Equal(5, table.Count);
         Assert.Equal(["8E0", "8E0", "8E0", "4E1", "4E1"], table.Select(r => r.Page.Key));
         Assert.Equal([0, 1, 2, 0, 1], table.Select(r => (int)r.Bound.X));
+    }
+
+    internal static TableCandidate Candidate(string name, int records) =>
+        new(name, Enumerable.Range(0, records).Select(i => new SpriteRef(Page("8E0", 1), new TextureBound((byte)i, 0, 1, 1, 0, 0))).ToList());
+
+    [Fact]
+    public void ChooseTablePrefersTheNamedFormThenAnyLongEnoughOne()
+    {
+        var list = new[] { Candidate("A", 100), Candidate("B", 120), Candidate("C", 0) };
+
+        Assert.Equal("A", ModelUv.ChooseTable(list, 90)!.Name);
+        Assert.Equal("B", ModelUv.ChooseTable(list, 90, "B")!.Name);          // the paired name goes first
+        Assert.Equal("B", ModelUv.ChooseTable(list, 110)!.Name);              // A is too short
+        Assert.Equal("A", ModelUv.ChooseTable(list, 500)!.Name);              // nothing is long enough: the first, as before
+        Assert.Null(ModelUv.ChooseTable(list, 500, allowTooShort: false));
+        Assert.Null(ModelUv.ChooseTable([Candidate("C", 0)], 1));             // an empty table is no candidate
+    }
+
+    [Fact]
+    public void ChooseTableCanPreferTheExactRecordCount()
+    {
+        var list = new[] { Candidate("long", 449), Candidate("exact", 182), Candidate("longer", 423) };
+
+        Assert.Equal("exact", ModelUv.ChooseTable(list, 182, preferExact: true)!.Name);
+        Assert.Equal("long", ModelUv.ChooseTable(list, 182)!.Name);           // without it the first long enough one
+        Assert.Equal("long", ModelUv.ChooseTable(list, 100, preferExact: true)!.Name); // no exact one: first long enough
     }
 
     [Fact]
@@ -212,6 +238,50 @@ public class ModelTextureDiscTests
         // ... and no other entry does.
         Assert.All(Enumerable.Range(0, ExeInfo.CommandCount).Where(i => ModelPrimitive.ShapeOf(i) != PrimitiveShape.Triangle),
             i => Assert.NotEqual(RenderCommandEntry.RenderTriangle, info.Commands[i].Handler));
+    }
+
+    [Fact]
+    public void ClueModelsFindTheirTexturesInTheMuseumArchiveByRecordCount()
+    {
+        var root = Environment.GetEnvironmentVariable("BAT_DISC_DIR");
+        if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+            return;
+
+        // CLUE.MCD has no texture forms. Its models use set 'c', which needs exactly 182 / 423 / 449 records; IU.MCD holds the forms
+        // TPGE / TPG1 / TPG2 of that set with exactly these counts.
+        var tables = new Dictionary<string, int>();
+        foreach (var path in Directory.EnumerateFiles(root, "*.MCD", SearchOption.AllDirectories))
+        {
+            var mcd = File.ReadAllBytes(path);
+            foreach (var entry in McdArchive.ReadDirectory(mcd))
+            {
+                var bytes = mcd.AsSpan((int)entry.Offset, (int)entry.Length);
+                if (TexturePageSet.IsTextureForm(bytes))
+                    tables[$"{Path.GetFileName(path)}/{entry.Name}"] = ModelUv.BuildSpriteTable(TexturePageSet.Read(bytes), 'c').Count;
+            }
+        }
+        var clue = Path.Combine(root, "GFX0", "CLUE.MCD");
+        var clueMcd = File.ReadAllBytes(clue);
+        var needed = new Dictionary<string, int>();
+        foreach (var entry in McdArchive.ReadDirectory(clueMcd))
+        {
+            var bytes = clueMcd.AsSpan((int)entry.Offset, (int)entry.Length);
+            if (ModelForm.IsModelForm(bytes))
+                needed[entry.Name] = ModelUv.MaxUvIndex(ModelForm.Read(bytes).Meshes, 'c') + 1;
+        }
+
+        Assert.Equal(new Dictionary<string, int> { ["MOD1"] = 182, ["MOD2"] = 423, ["MOD3"] = 449 }, needed);
+        Assert.Equal(182, tables["IU.MCD/TPGE"]);
+        Assert.Equal(423, tables["IU.MCD/TPG1"]);
+        Assert.Equal(449, tables["IU.MCD/TPG2"]);
+        // So the exact-count rule picks TPGE, TPG1, TPG2 for MOD1, MOD2, MOD3.
+        foreach (var (model, count) in needed)
+        {
+            var candidates = tables.Where(t => t.Value > 0).Select(t => ModelTextureTests.Candidate(t.Key, t.Value)).ToList();
+            var chosen = ModelUv.ChooseTable(candidates, count, preferExact: true, allowTooShort: false)!;
+            Assert.Equal(count, chosen.Table.Count);
+            Assert.Equal($"IU.MCD/TPG{(model[3] == '1' ? "E" : (model[3] - '1').ToString())}", chosen.Name);
+        }
     }
 
     [Fact]

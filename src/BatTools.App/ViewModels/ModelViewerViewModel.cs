@@ -4,6 +4,7 @@ using System.Text;
 using BatTools.App.Services;
 using BatTools.Formats.Models;
 using BatTools.Rendering;
+using BatTools.Rendering.Gltf;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -145,6 +146,53 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
 
     [ObservableProperty]
     private double _speedFactor = 1;
+
+    /// <summary>Asks the user where to save (suggested file name, returns the path or null); set by the window that shows the viewer.</summary>
+    public Func<string, Task<string?>>? PickSavePath { get; set; }
+
+    [ObservableProperty]
+    private string _exportStatus = "";
+
+    /// <summary>
+    /// Saves the selected mesh as a binary glTF: sprites in one atlas, and for a skinned mesh the joints, weights and every animation that
+    /// fits (all frames, blended as the game does; the root motion setting applies).
+    /// </summary>
+    [RelayCommand]
+    private async Task ExportGltfAsync()
+    {
+        if (SelectedModel?.Mesh is not { } mesh || PickSavePath is null)
+            return;
+        var path = await PickSavePath($"{mesh.Id}.glb");
+        if (path is null)
+            return;
+        ExportStatus = "Exporting…";
+        var skeleton = _skeleton;
+        var skin = _skin;
+        var textures = TexturesOf(mesh);
+        var animations = Animations.Select(a => a.Animation).ToList();
+        var rootMotion = RootMotion;
+        var sine = _sine;
+        try
+        {
+            var bytes = await Task.Run(() =>
+            {
+                var exports = new List<ExportAnimation>();
+                if (skeleton is not null && skin is not null)
+                    foreach (var animation in animations)
+                        exports.Add(new ExportAnimation(animation.Id, animation.Speed / SpeedUnit,
+                            Enumerable.Range(0, animation.Frames)
+                                .Select(f => (IReadOnlyList<FixedMatrix>)SkeletonPose.AtFrame(skeleton, animation, f, sine, true, rootMotion).Skin).ToList()));
+                return GlbExporter.Export(mesh, textures, skeleton, skin, exports, mesh.Id);
+            });
+            await File.WriteAllBytesAsync(path, bytes);
+            ExportStatus = $"Saved {Path.GetFileName(path)}: {bytes.Length / 1024} KB" +
+                           (skeleton is not null ? $", {animations.Count} animations (approximate: node transforms cannot hold the game's small shear)" : "");
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            ExportStatus = $"Export failed: {exception.Message}";
+        }
+    }
 
     public static IReadOnlyList<double> SpeedFactors { get; } = [0.25, 0.5, 1, 2];
 
@@ -451,7 +499,8 @@ public sealed partial class ModelViewerViewModel : ViewerViewModel, IDisposable
         for (var b = 0; b < skin.Bones.Count; b++)
         foreach (var blend in skin.Bones[b].Blended)
         {
-            if (blend.Vertex >= colours.Length)
+            // A blend from a record before the vertex's own run is overwritten by that run later (the game walks the records in order).
+            if (blend.Vertex >= colours.Length || owner[blend.Vertex] < 0 || b < owner[blend.Vertex])
                 continue;
             colours[blend.Vertex] = Mix(colours[blend.Vertex], BoneColour(b), blend.Share);
         }

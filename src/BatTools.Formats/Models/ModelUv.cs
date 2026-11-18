@@ -5,6 +5,9 @@ namespace BatTools.Formats.Models;
 /// <summary>One sprite record of a texture set: the <c>B</c> record and the page it points into.</summary>
 public sealed record SpriteRef(TexturePage Page, TextureBound Bound);
 
+/// <summary>A texture form offered for a set: its name and the sprite records of the set inside it.</summary>
+public sealed record TableCandidate(string Name, IReadOnlyList<SpriteRef> Table);
+
 /// <summary>Uv corner numbers of a sprite record: the four corner words <c>uv0..uv3</c> of the 16-byte record.</summary>
 public static class UvCorner
 {
@@ -32,6 +35,22 @@ public static class ModelUv
             table.AddRange(page.Bounds.Select(b => new SpriteRef(page, b)));
         }
         return table;
+    }
+
+    /// <summary>
+    /// Picks the sprite table for a set. Candidates whose table is empty are ignored; <paramref name="preferredName"/> goes first.
+    /// With <paramref name="preferExact"/> a table with exactly <paramref name="needed"/> records (the largest uv index + 1) wins over a
+    /// longer one. A table that is too short is returned only when <paramref name="allowTooShort"/> is set (the first candidate then).
+    /// </summary>
+    public static TableCandidate? ChooseTable(
+        IEnumerable<TableCandidate> candidates, int needed, string? preferredName = null, bool preferExact = false, bool allowTooShort = true)
+    {
+        var list = candidates.Where(c => c.Table.Count > 0).OrderByDescending(c => c.Name == preferredName).ToList();
+        if (preferExact && list.FirstOrDefault(c => c.Table.Count == needed) is { } exact)
+            return exact;
+        if (list.FirstOrDefault(c => c.Table.Count >= needed) is { } enough)
+            return enough;
+        return allowTooShort ? list.FirstOrDefault() : null;
     }
 
     /// <summary>The largest uv index over the drawn primitives of the meshes with this set letter, -1 when there is none.</summary>

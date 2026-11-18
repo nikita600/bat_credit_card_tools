@@ -36,7 +36,8 @@ earlier steps.
 - [ ] Model viewer: sets from other archives, `w` models, Gouraud colour records, semi-transparency.
 - [x] Skeleton, animation tracks, skin weights: pose of one key, bones and weights in the model viewer.
 - [x] Animation player: blend between keys, playback with loop and speed, key events listed, root motion switch.
-- [ ] Transitions between animations, actor matrix; glTF export.
+- [x] glTF export (`.glb`: atlas, skin, animations); textures for sets found elsewhere on the disc (clue models).
+- [ ] Transitions between animations, actor matrix, `w` models (district tile pages), Gouraud colours, semi-transparency.
 
 ## M5: maps and levels
 - [ ] World grid view (`CMAP` with minimap symbols and `TINT` colours), map pieces, tile pages; level descriptor panel (fog,
