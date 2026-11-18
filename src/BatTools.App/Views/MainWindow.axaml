@@ -167,6 +167,33 @@
       </DockPanel>
     </DataTemplate>
 
+    <DataTemplate DataType="vm:WorldGridViewerViewModel">
+      <DockPanel>
+        <Border DockPanel.Dock="Top" Padding="12,8" BorderThickness="0,0,0,1"
+                BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+          <StackPanel Spacing="2">
+            <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding Summary}" Opacity="0.7" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="12,8">
+          <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode}" MinWidth="160" />
+          <ComboBox ItemsSource="{Binding Zooms}" SelectedItem="{Binding Zoom}" MinWidth="70">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="x:Int32">
+                <TextBlock Text="{Binding StringFormat='{}{0}x'}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <TextBlock Text="{Binding Legend}" Opacity="0.7" VerticalAlignment="Center" />
+        </StackPanel>
+        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+          <v:PixelImageView Image="{Binding Image}" Zoom="{Binding Zoom}" ShowRects="False"
+                            HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
+        </ScrollViewer>
+      </DockPanel>
+    </DataTemplate>
+
     <DataTemplate DataType="vm:PictureViewerViewModel">
       <DockPanel>
         <Border DockPanel.Dock="Top" Padding="12,8" BorderThickness="0,0,0,1"
