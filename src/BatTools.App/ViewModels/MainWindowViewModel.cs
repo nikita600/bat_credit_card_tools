@@ -5,6 +5,7 @@ using BatTools.Formats.Demos;
 using BatTools.Formats.Disc;
 using BatTools.Formats.Enemies;
 using BatTools.Formats.Levels;
+using BatTools.Formats.Maps;
 using BatTools.Formats.Pictures;
 using BatTools.Formats.Sound;
 using BatTools.Formats.Text;
@@ -250,6 +251,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             catch (InvalidDataException exception)
             {
                 return new MessageViewerViewModel(node.Path, $"Cannot read the text: {exception.Message}");
+            }
+        }
+        if (node.Kind is NodeKind.File or NodeKind.McdSubFile && MapPiece.IsMapForm(bytes.Span))
+        {
+            try
+            {
+                return new MapViewerViewModel(node, MapPiece.Read(bytes.Span), bytes.Length);
+            }
+            catch (InvalidDataException exception)
+            {
+                return new MessageViewerViewModel(node.Path, $"Cannot read the map piece: {exception.Message}");
             }
         }
         if (node.Kind is NodeKind.McdSubFile && VehicleTable.IsVehicleTableName(node.Name))

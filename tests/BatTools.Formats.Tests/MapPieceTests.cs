@@ -1,0 +1,120 @@
+using System.Buffers.Binary;
+using System.Text;
+using BatTools.Formats.Maps;
+using Xunit;
+
+namespace BatTools.Formats.Tests;
+
+public class MapPieceTests
+{
+    private const int CellsAt = 0x84;
+
+    /// <summary>A synthetic MAP0 payload: the 0x84 byte header and the cell table right behind it.</summary>
+    private static byte[] Payload(Action<Span<byte>>? fillHeader = null, Action<Span<byte>>? fillCells = null)
+    {
+        var payload = new byte[CellsAt + MapPiece.CellTableSize];
+        BinaryPrimitives.WriteUInt32LittleEndian(payload, 0x84);
+        BinaryPrimitives.WriteUInt32LittleEndian(payload.AsSpan(0x10), CellsAt);
+        BinaryPrimitives.WriteUInt16LittleEndian(payload.AsSpan(0x50), 64);
+        BinaryPrimitives.WriteUInt16LittleEndian(payload.AsSpan(0x52), 64);
+        fillHeader?.Invoke(payload.AsSpan(0, CellsAt));
+        fillCells?.Invoke(payload.AsSpan(CellsAt));
+        return payload;
+    }
+
+    private static byte[] Form(string subType, string chunkId, byte[] payload)
+    {
+        var body = new List<byte>(Encoding.ASCII.GetBytes(subType));
+        body.AddRange(Encoding.ASCII.GetBytes(chunkId));
+        var size = new byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(size, payload.Length);
+        body.AddRange(size);
+        body.AddRange(payload);
+        var file = new List<byte>(Encoding.ASCII.GetBytes("FORM"));
+        var total = new byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(total, body.Count);
+        file.AddRange(total);
+        file.AddRange(body);
+        return file.ToArray();
+    }
+
+    private static byte[] Synthetic() => Form("0000", "MAP0", Payload(
+        h =>
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(h[0x58..], 7); // enemies
+            BinaryPrimitives.WriteUInt16LittleEndian(h[0x6C..], 0x8003); // key: 4-bit, page 3
+            BinaryPrimitives.WriteUInt16LittleEndian(h[0x6E..], 12);
+            for (var i = 1; i < 6; i++)
+                BinaryPrimitives.WriteUInt16LittleEndian(h[(0x6C + i * 4)..], 0xFFFF);
+        },
+        c =>
+        {
+            // Cell (column 5, row 2): camera 0x40, zone 9, kind 0x20, floor 4, ceiling 8, script zone 3.
+            var cell = c.Slice((2 * 64 + 5) * 8, 8);
+            cell[0] = 0x40;
+            cell[1] = 9;
+            cell[3] = 0x20;
+            cell[4] = 4;
+            cell[5] = 8;
+            cell[6] = 0x3F;
+            cell[7] = 3;
+        }));
+
+    [Fact]
+    public void ReadsCellsByColumnAndRow()
+    {
+        var cell = MapPiece.Read(Synthetic()).Cell(5, 2);
+
+        Assert.Equal((0x40, 9, 0x20, 4, 8, 0x3F, 3), (cell.Camera, cell.Zone, cell.Kind, cell.Floor, cell.Ceiling, cell.Unknown6, cell.ScriptZone));
+    }
+
+    [Fact]
+    public void ReadsCountsAndTextureKeys()
+    {
+        var piece = MapPiece.Read(Synthetic());
+
+        Assert.Equal(7, piece.Enemies);
+        Assert.Equal(new MapTextureKey(0x8003, 12), piece.TextureKeys[0]);
+        Assert.True(piece.TextureKeys[0].Is4Bit);
+        Assert.Equal(3, piece.TextureKeys[0].PageNumber);
+        Assert.False(piece.TextureKeys[1].IsUsed);
+    }
+
+    [Fact]
+    public void WriteReproducesTheBytes()
+    {
+        var data = Synthetic();
+
+        Assert.Equal(data, MapPiece.Read(data).Write());
+    }
+
+    [Fact]
+    public void EditedCellsAreWrittenBack()
+    {
+        var data = Synthetic();
+        var piece = MapPiece.Read(data);
+
+        piece.Cell(0, 0).Raw[3] = 0x77;
+        var written = piece.Write();
+
+        const int payloadStart = 20; // "FORM", size, "0000", "MAP0", size
+        Assert.Equal(0x77, written[payloadStart + CellsAt + 3]);
+        Assert.NotEqual(data, written);
+    }
+
+    [Fact]
+    public void RecognisesTheForm()
+    {
+        Assert.True(MapPiece.IsMapForm(Synthetic()));
+        Assert.False(MapPiece.IsMapForm(Form("0000", "MTP8", [0])));
+        Assert.False(MapPiece.IsMapForm(Form("_GFX", "MAP0", [0])));
+    }
+
+    [Fact]
+    public void RejectsABadHeader()
+    {
+        Assert.Throws<InvalidDataException>(() => MapPiece.Read(Form("0000", "MAP0", new byte[10])));
+        Assert.Throws<InvalidDataException>(() => MapPiece.Read(Form("0000", "MAP0", Payload(h => h[0] = 0x80))));
+        Assert.Throws<InvalidDataException>(() => MapPiece.Read(Form("0000", "MAP0", Payload(h => h[0x50] = 32))));
+    }
+}

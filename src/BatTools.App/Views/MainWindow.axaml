@@ -341,6 +341,34 @@
       </DockPanel>
     </DataTemplate>
 
+    <DataTemplate DataType="vm:MapViewerViewModel">
+      <DockPanel>
+        <Border DockPanel.Dock="Top" Padding="12,8" BorderThickness="0,0,0,1"
+                BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+          <StackPanel Spacing="2">
+            <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding Summary}" Opacity="0.7" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+        <SelectableTextBlock DockPanel.Dock="Right" Text="{Binding Details}" Classes="mono" Margin="12" MinWidth="320" />
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="12,8">
+          <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode}" MinWidth="180" />
+          <ComboBox ItemsSource="{Binding Zooms}" SelectedItem="{Binding Zoom}" MinWidth="70">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="x:Int32">
+                <TextBlock Text="{Binding StringFormat='{}{0}x'}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+        <TextBlock DockPanel.Dock="Top" Text="{Binding Legend}" Opacity="0.7" Margin="12,0,12,6" TextWrapping="Wrap" />
+        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+          <v:PixelImageView Image="{Binding Image}" Zoom="{Binding Zoom}" ShowRects="False"
+                            HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
+        </ScrollViewer>
+      </DockPanel>
+    </DataTemplate>
+
     <DataTemplate DataType="vm:PictureViewerViewModel">
       <DockPanel>
         <Border DockPanel.Dock="Top" Padding="12,8" BorderThickness="0,0,0,1"

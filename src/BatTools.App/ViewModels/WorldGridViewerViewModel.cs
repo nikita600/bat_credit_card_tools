@@ -58,33 +58,8 @@ public sealed partial class WorldGridViewerViewModel : ViewerViewModel
                 "Side mask" => WorldGrid.SideMask(word),
                 _ => WorldGrid.Group(word),
             };
-            pixels[i] = LabelColour(value);
+            pixels[i] = LabelColours.Colour(value);
         }
         return new PixelImage(WorldGrid.Side, WorldGrid.Side, pixels);
-    }
-
-    /// <summary>A distinct colour for a small number: hues spread by the golden angle.</summary>
-    private static uint LabelColour(int value)
-    {
-        var hue = value * 137.508 % 360.0;
-        var (r, g, b) = HsvToRgb(hue, 0.65, value == 0 ? 0.55 : 0.95);
-        return 0xFF000000u | (uint)r << 16 | (uint)g << 8 | (uint)b;
-    }
-
-    private static (int R, int G, int B) HsvToRgb(double h, double s, double v)
-    {
-        var c = v * s;
-        var x = c * (1 - Math.Abs(h / 60 % 2 - 1));
-        var m = v - c;
-        var (r, g, b) = (int)(h / 60) switch
-        {
-            0 => (c, x, 0.0),
-            1 => (x, c, 0.0),
-            2 => (0.0, c, x),
-            3 => (0.0, x, c),
-            4 => (x, 0.0, c),
-            _ => (c, 0.0, x),
-        };
-        return ((int)((r + m) * 255), (int)((g + m) * 255), (int)((b + m) * 255));
     }
 }

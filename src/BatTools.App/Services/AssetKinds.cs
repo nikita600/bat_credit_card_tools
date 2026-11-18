@@ -2,6 +2,7 @@ using BatTools.Formats.Clues;
 using BatTools.Formats.Demos;
 using BatTools.Formats.Enemies;
 using BatTools.Formats.Levels;
+using BatTools.Formats.Maps;
 using BatTools.Formats.Pictures;
 using BatTools.Formats.Sound;
 using BatTools.Formats.Text;
@@ -42,6 +43,8 @@ public static class AssetKinds
             (name, _) => EnemyTypeFile.IsEnemyTypeName(name)),
         new("Clues", "Clue / event records CLU1..3 of CLUE.MCD: events, groups, positions (20-byte records)",
             (name, _) => ClueFile.IsClueName(name)),
+        new("Map pieces", "Map pieces FORM 0000 / MAP0: 64 x 64 cells of 512 units, header tables (*_CHUNK.MCD)",
+            (_, header) => MapPiece.IsMapForm(header)),
         new("Levels", "Level descriptors LEVDATA.BND: FORM LEVL, one 340 byte record per level",
             (_, header) => LevelDescriptors.IsLevelForm(header)),
         new("World grids", "World grid CMAP: 128 x 128 cell words, which map piece lies where (district archives)",
