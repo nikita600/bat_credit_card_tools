@@ -247,6 +247,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                 return new MessageViewerViewModel(node.Path, $"Cannot read the world grid: {exception.Message}");
             }
         }
+        if (node.Kind is NodeKind.McdSubFile && TintTable.IsTintName(node.Name))
+        {
+            try
+            {
+                return new TintViewerViewModel(node, TintTable.Read(bytes.Span));
+            }
+            catch (InvalidDataException exception)
+            {
+                return new MessageViewerViewModel(node.Path, $"Cannot read the tint table: {exception.Message}");
+            }
+        }
         return new HexViewerViewModel(node, bytes);
     }
 

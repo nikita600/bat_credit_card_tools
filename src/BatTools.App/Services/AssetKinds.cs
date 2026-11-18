@@ -30,6 +30,8 @@ public static class AssetKinds
             (name, _) => EnemyTypeFile.IsEnemyTypeName(name)),
         new("World grids", "World grid CMAP: 128 x 128 cell words, which map piece lies where (district archives)",
             (name, _) => WorldGrid.IsWorldGridName(name)),
+        new("Tint tables", "Piece colour table TINT: 32 colour factors {r, g, b, 0} (district archives)",
+            (name, _) => TintTable.IsTintName(name)),
         new("Demos", "Attract mode recordings MISC/DEMOn.BIN: 256 entries of pad word and frame count",
             (name, _) => DemoRecording.IsDemoName(name)),
     ];
