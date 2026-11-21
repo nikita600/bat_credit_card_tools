@@ -40,7 +40,9 @@ public sealed class SpriteAtlas
     /// <summary>The atlas of a texture set, built once per <see cref="ModelTextures"/> instance.</summary>
     public static SpriteAtlas For(ModelTextures textures) => Cache.GetValue(textures, Build);
 
-    private static SpriteAtlas Build(ModelTextures textures)
+    private static SpriteAtlas Build(ModelTextures textures) => PackTextures([textures]);
+
+    public static SpriteAtlas PackTextures(IEnumerable<ModelTextures?> sets)
     {
         var sprites = new List<SpriteTexture>();
         void Add(IReadOnlyList<SpriteTexture?>? table)
@@ -51,10 +53,15 @@ public sealed class SpriteAtlas
                 if (sprite is { Width: > 0, Height: > 0 })
                     sprites.Add(sprite);
         }
-        Add(textures.Sprites);
-        if (textures.MorePages is { } more)
-            foreach (var page in more)
-                Add(page);
+        foreach (var textures in sets)
+        {
+            if (textures is null)
+                continue;
+            Add(textures.Sprites);
+            if (textures.MorePages is { } more)
+                foreach (var page in more)
+                    Add(page);
+        }
         return Pack(sprites, MaxSize);
     }
 

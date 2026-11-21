@@ -64,17 +64,19 @@ public sealed class ModelScene
     internal ColourVertex[] BoneData = [];
     internal ColourVertex[] JointData = [];
 
-    internal int FillN, EdgeN, BoneN, JointN;
+    internal int FillN, EdgeN, BoneN, JointN, MarkerN;
 
     public int FillCount => FillN;
     public int EdgeCount => EdgeN;
     public int BoneCount => BoneN;
     public int JointCount => JointN;
+    public int MarkerCount => MarkerN;
 
     public ReadOnlySpan<FillVertex> Fill => FillData.AsSpan(0, FillN);
     public ReadOnlySpan<EdgeVertex> Edges => EdgeData.AsSpan(0, EdgeN);
     public ReadOnlySpan<ColourVertex> Bones => BoneData.AsSpan(0, BoneN);
     public ReadOnlySpan<ColourVertex> Joints => JointData.AsSpan(0, JointN);
+    internal ReadOnlySpan<ColourVertex> Points => JointData.AsSpan(0, JointN + MarkerN);
 
     public SpriteAtlas? Atlas { get; internal set; }
 
@@ -92,7 +94,7 @@ public sealed class ModelScene
     /// <summary>Changes with every build, so that a view knows when to upload again.</summary>
     public int Version { get; internal set; }
 
-    public bool IsEmpty => FillN == 0 && EdgeN == 0 && BoneN == 0;
+    public bool IsEmpty => FillN == 0 && EdgeN == 0 && BoneN == 0 && MarkerN == 0;
 
     /// <summary>Cuts the arrays to the used size (a scene that is kept for a long time, e.g. a city piece, should not carry the growth slack).</summary>
     public void Trim()
@@ -100,7 +102,7 @@ public sealed class ModelScene
         Array.Resize(ref FillData, FillN);
         Array.Resize(ref EdgeData, EdgeN);
         Array.Resize(ref BoneData, BoneN);
-        Array.Resize(ref JointData, JointN);
+        Array.Resize(ref JointData, JointN + MarkerN);
     }
 }
 
@@ -128,11 +130,11 @@ public sealed class ModelSceneBuilder
         var scene = _scene;
         var vertices = overlay?.Vertices is { } posed && posed.Count == meshVertices.Count ? posed : meshVertices;
         var colours = overlay?.VertexColours is { } vc && vc.Count == vertices.Count ? vc : null;
-        scene.FillN = scene.EdgeN = scene.BoneN = scene.JointN = 0;
+        scene.FillN = scene.EdgeN = scene.BoneN = scene.JointN = scene.MarkerN = 0;
         scene.Settings = settings;
         scene.Version = ++_version;
         scene.Atlas = null;
-        if (vertices.Count == 0)
+        if (vertices.Count == 0 && overlay?.Fit is not { Count: > 0 })
         {
             scene.FitMin = scene.FitMax = Vector3.Zero;
             scene.DepthRadius = 0;
@@ -151,76 +153,90 @@ public sealed class ModelSceneBuilder
         scene.FitMax = max;
         var centre = (min + max) / 2;
         var depthRadius = 0f;
-        foreach (var v in vertices)
-            depthRadius = MathF.Max(depthRadius, Vector3.Distance(new Vector3(v.X, v.Y, v.Z), centre));
-
-        bool[]? high = null;
-        if (settings.ClipAbove is { } clip)
-        {
-            high = new bool[vertices.Count];
-            for (var i = 0; i < high.Length; i++)
-                high[i] = vertices[i].Y > clip;
-        }
-
-        var atlas = settings.Textured && colours is null && textures is not null ? sharedAtlas ?? SpriteAtlas.For(textures) : null;
+        var atlas = settings.Textured
+            ? sharedAtlas ?? (overlay?.Parts is { Count: > 0 } parts
+                ? SpriteAtlas.PackTextures(parts.Select(part => part.Textures).Prepend(textures))
+                : colours is null && textures is not null ? SpriteAtlas.For(textures) : null)
+            : null;
         scene.Atlas = atlas;
 
-        // Scratch for one polygon, outside the loop (stackalloc in a loop would grow the stack on every pass).
-        Span<int> index = stackalloc int[4];
-        Span<Vector3> point = stackalloc Vector3[4];
-        Span<float> uvCorner = stackalloc float[8];
-        foreach (var p in primitives)
+        DrawPart(vertices, primitives, textures, colours, settings.ClipAbove);
+        if (overlay?.Parts is { } extraParts)
+            foreach (var part in extraParts)
+                DrawPart(part.Vertices, part.Primitives, part.Textures, null, null);
+
+        void DrawPart(IReadOnlyList<ModelVertex> vertices, IReadOnlyList<ModelPrimitive> primitives,
+            ModelTextures? textures, IReadOnlyList<uint>? colours, float? clipAbove)
         {
-            if (!TryGather(p, vertices.Count, settings.ShowUndrawn, index, out var count) || IsClipped(index, count, high))
-                continue;
+            foreach (var v in vertices)
+                depthRadius = MathF.Max(depthRadius, Vector3.Distance(new Vector3(v.X, v.Y, v.Z), centre));
 
-            for (var i = 0; i < count; i++)
+            bool[]? high = null;
+            if (clipAbove is { } clip)
             {
-                var v = vertices[index[i]];
-                point[i] = new Vector3(v.X, v.Y, v.Z);
+                high = new bool[vertices.Count];
+                for (var i = 0; i < high.Length; i++)
+                    high[i] = vertices[i].Y > clip;
             }
 
-            // Sprite: only when the table, the index and the atlas all have it; otherwise the polygon is flat grey.
-            AtlasRect rect = default;
-            var textured = false;
-            uvCorner.Clear();
-            if (atlas is not null && textures!.Page(p.UvPage) is { } table && p.UvIndex < table.Count && table[p.UvIndex] is { } sprite &&
-                atlas.TryGet(sprite, out rect))
+            // Scratch for one polygon, outside the loop (stackalloc in a loop would grow the stack on every pass).
+            Span<int> index = stackalloc int[4];
+            Span<Vector3> point = stackalloc Vector3[4];
+            Span<float> uvCorner = stackalloc float[8];
+            foreach (var p in primitives)
             {
-                textured = true;
-                var flags = textures.UvFlags is { } flagTable && p.EffectiveHandler < flagTable.Count ? flagTable[p.EffectiveHandler] : 0;
-                var which = ModelUv.CornersFor(count == 4 ? PrimitiveShape.Quad : PrimitiveShape.Triangle, flags);
+                if (!TryGather(p, vertices.Count, settings.ShowUndrawn, index, out var count) || IsClipped(index, count, high))
+                    continue;
+
                 for (var i = 0; i < count; i++)
                 {
-                    var corner = which[i];
-                    uvCorner[i * 2] = corner is UvCorner.TopRight or UvCorner.BottomRight ? 1 : 0;
-                    uvCorner[i * 2 + 1] = corner is UvCorner.BottomLeft or UvCorner.BottomRight ? 1 : 0;
+                    var v = vertices[index[i]];
+                    point[i] = new Vector3(v.X, v.Y, v.Z);
+                }
+
+                // Sprite: only when the table, the index and the atlas all have it; otherwise the polygon is flat grey.
+                AtlasRect rect = default;
+                var textured = false;
+                uvCorner.Clear();
+                if (colours is null && atlas is not null && textures?.Page(p.UvPage) is { } table && p.UvIndex < table.Count && table[p.UvIndex] is { } sprite &&
+                    atlas.TryGet(sprite, out rect))
+                {
+                    textured = true;
+                    var flags = textures.UvFlags is { } flagTable && p.EffectiveHandler < flagTable.Count ? flagTable[p.EffectiveHandler] : 0;
+                    var which = ModelUv.CornersFor(count == 4 ? PrimitiveShape.Quad : PrimitiveShape.Triangle, flags);
+                    for (var i = 0; i < count; i++)
+                    {
+                        var corner = which[i];
+                        uvCorner[i * 2] = corner is UvCorner.TopRight or UvCorner.BottomRight ? 1 : 0;
+                        uvCorner[i * 2 + 1] = corner is UvCorner.BottomLeft or UvCorner.BottomRight ? 1 : 0;
+                    }
+                }
+
+                if (settings.Solid)
+                {
+                    for (var t = 1; t + 1 < count; t++)
+                    {
+                        // A triangle without area in model space has none on screen either.
+                        if (Vector3.Cross(point[t] - point[0], point[t + 1] - point[0]) == Vector3.Zero)
+                            continue;
+                        AddFill(scene, point[0], uvCorner[0], uvCorner[1], index[0], colours, rect, textured);
+                        AddFill(scene, point[t], uvCorner[t * 2], uvCorner[t * 2 + 1], index[t], colours, rect, textured);
+                        AddFill(scene, point[t + 1], uvCorner[(t + 1) * 2], uvCorner[(t + 1) * 2 + 1], index[t + 1], colours, rect, textured);
+                    }
+                }
+
+                if (settings.Edges)
+                {
+                    // The polygon's outline; the normal is the one the software renderer culls by (v0, v1, v2).
+                    var normal = Vector3.Cross(point[1] - point[0], point[2] - point[0]);
+                    for (var i = 0; i < count; i++)
+                    {
+                        AddEdge(scene, point[i], normal);
+                        AddEdge(scene, point[(i + 1) % count], normal);
+                    }
                 }
             }
 
-            if (settings.Solid)
-            {
-                for (var t = 1; t + 1 < count; t++)
-                {
-                    // A triangle without area in model space has none on screen either.
-                    if (Vector3.Cross(point[t] - point[0], point[t + 1] - point[0]) == Vector3.Zero)
-                        continue;
-                    AddFill(scene, point[0], uvCorner[0], uvCorner[1], index[0], colours, rect, textured);
-                    AddFill(scene, point[t], uvCorner[t * 2], uvCorner[t * 2 + 1], index[t], colours, rect, textured);
-                    AddFill(scene, point[t + 1], uvCorner[(t + 1) * 2], uvCorner[(t + 1) * 2 + 1], index[t + 1], colours, rect, textured);
-                }
-            }
-
-            if (settings.Edges)
-            {
-                // The polygon's outline; the normal is the one the software renderer culls by (v0, v1, v2).
-                var normal = Vector3.Cross(point[1] - point[0], point[2] - point[0]);
-                for (var i = 0; i < count; i++)
-                {
-                    AddEdge(scene, point[i], normal);
-                    AddEdge(scene, point[(i + 1) % count], normal);
-                }
-            }
         }
 
         if (overlay?.Skeleton is { } lines)
@@ -235,6 +251,17 @@ public sealed class ModelSceneBuilder
                 depthRadius = MathF.Max(depthRadius, Vector3.Distance(new Vector3(line.From.X, line.From.Y, line.From.Z), centre));
                 depthRadius = MathF.Max(depthRadius, Vector3.Distance(new Vector3(line.To.X, line.To.Y, line.To.Z), centre));
             }
+        }
+        if (overlay?.Markers is { } markers)
+        {
+            var pointCount = scene.JointN;
+            foreach (var marker in markers)
+            {
+                var p = marker.Position;
+                AddColour(ref scene.JointData, ref pointCount, (p.X, p.Y, p.Z), ToBytes(marker.Colour));
+                depthRadius = MathF.Max(depthRadius, Vector3.Distance(new Vector3(p.X, p.Y, p.Z), centre));
+            }
+            scene.MarkerN = markers.Count;
         }
         scene.DepthRadius = depthRadius;
         return scene;

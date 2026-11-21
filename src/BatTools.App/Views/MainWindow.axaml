@@ -226,6 +226,12 @@
         <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="12,8" Spacing="4">
             <SelectableTextBlock Text="{Binding Status}" IsVisible="{Binding IsReady}" Classes="mono" Opacity="0.8" />
+            <WrapPanel IsVisible="{Binding IsReady}">
+              <CheckBox Content="Enemies" Foreground="#FF6868" IsChecked="{Binding ShowEnemies}" Margin="0,0,12,0" />
+              <CheckBox Content="Pickups" Foreground="#4BE0B6" IsChecked="{Binding ShowPickups}" Margin="0,0,12,0" />
+              <CheckBox Content="Models" IsChecked="{Binding ShowSpawnModels}" Margin="0,0,12,0"
+                        ToolTip.Tip="Turn off to show all visible spawns as coloured dots in the 3D view." />
+            </WrapPanel>
             <Grid ColumnDefinitions="110,*,60" IsVisible="{Binding IsReady}">
               <TextBlock Text="Draw radius" VerticalAlignment="Center" />
               <Slider Grid.Column="1" Minimum="1" Maximum="{Binding MaxRadius}" Value="{Binding DrawRadius}" />
@@ -505,7 +511,7 @@
                                     Orbit="True" Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
                                     HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" />
                 </ScrollViewer>
-                <v:ModelGlView IsVisible="{Binding Options.UseOpenGl}" Margin="12"
+                <v:ModelGlView x:Name="MapViewport" IsVisible="{Binding Options.UseOpenGl}" Margin="12"
                                Scene="{Binding Scene}" SceneStamp="{Binding SceneStamp}"
                                Yaw="{Binding Yaw}" Pitch="{Binding Pitch}" ViewZoom="{Binding ZoomFactor}" PanX="{Binding PanX}" PanY="{Binding PanY}"
                                FlyMode="{Binding Options.FlyMode}" Fly="{Binding FlyCamera}" CameraStamp="{Binding CameraStamp}"
@@ -518,6 +524,30 @@
                             Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
               <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="12,8" Spacing="4">
+                  <StackPanel IsVisible="{Binding HasSpawns}" Spacing="4">
+                    <TextBlock Text="{Binding SpawnSummary}" FontWeight="SemiBold"
+                               ToolTip.Tip="Positions stored in the map. Availability depends on level progress and scripts." />
+                    <WrapPanel>
+                      <CheckBox Content="Enemies" Foreground="#FF6868" IsChecked="{Binding ShowEnemies}" Margin="0,0,12,0" />
+                      <CheckBox Content="Pickups" Foreground="#4BE0B6" IsChecked="{Binding ShowPickups}" Margin="0,0,12,0" />
+                      <CheckBox Content="Models" IsChecked="{Binding ShowSpawnModels}" Margin="0,0,12,0"
+                                ToolTip.Tip="Draw the disc models when available. Other spawns use coloured markers." />
+                      <Button Content="Focus selected" Command="{Binding FocusSpawnCommand}"
+                              CommandParameter="{Binding #MapViewport.Bounds}" IsEnabled="{Binding CanFocusSpawn}"
+                              VerticalAlignment="Center" />
+                    </WrapPanel>
+                    <ListBox ItemsSource="{Binding Spawns}" SelectedItem="{Binding SelectedSpawn}" MaxHeight="115">
+                      <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:MapViewerViewModel+SpawnItem">
+                          <StackPanel Spacing="2">
+                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding Detail}" Opacity="0.8" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Coordinates}" Classes="mono" Opacity="0.7" />
+                          </StackPanel>
+                        </DataTemplate>
+                      </ListBox.ItemTemplate>
+                    </ListBox>
+                  </StackPanel>
                   <TextBlock Text="{Binding Options.GlStatus}" IsVisible="{Binding Options.UseOpenGl}" Opacity="0.6" TextWrapping="Wrap" />
                   <TextBlock IsVisible="{Binding Options.FlyActive}" Opacity="0.6" TextWrapping="Wrap"
                              Text="Fly camera (View menu): click the view first. W A S D or arrows move, Q / E (or Page Down / Up) go down / up, Shift is four times faster, left drag looks around, the wheel moves forward / back." />

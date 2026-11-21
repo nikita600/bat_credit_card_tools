@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Text;
 using BatTools.Formats.Models;
 
 namespace BatTools.Formats.Exe;
@@ -34,13 +35,30 @@ public sealed class ExeInfo
     public const uint CommandTableAddress = 0x800226E8;
     public const int CommandCount = 0x71;
     public const uint SineTableAddress = 0x80062C50;
+    private const uint ActorScaleTableAddress = 0x80061B70;
+    private const int ActorScaleCount = 9;
+    private const uint AssetTableAddress = 0x80061CB0;
+    private const int AssetCount = 131;
+    private const int AssetEntrySize = 20;
 
-    private ExeInfo(uint loadAddress, IReadOnlyList<RenderCommandEntry> commands, SineTable? sineTable)
+    private ExeInfo(uint loadAddress, IReadOnlyList<RenderCommandEntry> commands, SineTable? sineTable, string?[] assetPaths,
+        (int X, int Y, int Z)[] actorScales)
     {
         LoadAddress = loadAddress;
         Commands = commands;
         SineTable = sineTable;
+        _assetPaths = assetPaths;
+        _actorScales = actorScales;
     }
+
+    private readonly string?[] _assetPaths;
+    private readonly (int X, int Y, int Z)[] _actorScales;
+
+    /// <summary>Actor scale vector from the executable in units of 1/4096.</summary>
+    public (int X, int Y, int Z)? ActorScale(int index) => (uint)index < _actorScales.Length ? _actorScales[index] : null;
+
+    /// <summary>Disc path for a level descriptor's file ID, with forward slashes.</summary>
+    public string? AssetPath(uint id) => id < _assetPaths.Length ? _assetPaths[id] : null;
 
     /// <summary>The wave table <c>D_80062C50</c> (4096 s16: sine of a 12-bit angle scaled by 4096); null when the image is too short to hold it.</summary>
     public SineTable? SineTable { get; }
@@ -82,6 +100,36 @@ public sealed class ExeInfo
                 values[i] = BinaryPrimitives.ReadInt16LittleEndian(exe[(int)(sineOffset + i * 2)..]);
             sine = new SineTable(values);
         }
-        return new ExeInfo(load, commands, sine);
+        var paths = new string?[AssetCount];
+        var assetOffset = (long)AssetTableAddress - load + HeaderSize;
+        var imageEnd = (int)Math.Min(exe.Length, size + (long)HeaderSize);
+        if (assetOffset >= HeaderSize && assetOffset + AssetCount * AssetEntrySize <= imageEnd)
+        {
+            for (var i = 0; i < paths.Length; i++)
+            {
+                var address = BinaryPrimitives.ReadUInt32LittleEndian(exe[((int)assetOffset + i * AssetEntrySize)..]);
+                var at = (long)address - load + HeaderSize;
+                if (at < HeaderSize || at >= imageEnd)
+                    continue;
+                var tail = exe[(int)at..imageEnd];
+                var end = tail.IndexOf((byte)0);
+                if (end > 0)
+                    paths[i] = Encoding.ASCII.GetString(tail[..end]).Replace('\\', '/');
+            }
+        }
+        var scaleOffset = (long)ActorScaleTableAddress - load + HeaderSize;
+        const int scaleSize = 3 * sizeof(int);
+        (int X, int Y, int Z)[] actorScales = [];
+        if (scaleOffset >= HeaderSize && scaleOffset + ActorScaleCount * scaleSize <= imageEnd)
+        {
+            actorScales = new (int, int, int)[ActorScaleCount];
+            for (var i = 0; i < actorScales.Length; i++)
+            {
+                var vector = exe[((int)scaleOffset + i * scaleSize)..];
+                actorScales[i] = (BinaryPrimitives.ReadInt32LittleEndian(vector),
+                    BinaryPrimitives.ReadInt32LittleEndian(vector[4..]), BinaryPrimitives.ReadInt32LittleEndian(vector[8..]));
+            }
+        }
+        return new ExeInfo(load, commands, sine, paths, actorScales);
     }
 }

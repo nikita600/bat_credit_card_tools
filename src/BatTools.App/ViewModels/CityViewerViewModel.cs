@@ -17,6 +17,7 @@ namespace BatTools.App.ViewModels;
 public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
 {
     private const float PieceSize = PlacedPiece.Size;
+    private const int MapPixelsPerPiece = 8;
 
     private readonly CancellationTokenSource _stop = new();
     private readonly Lock _loaderGate = new();
@@ -24,8 +25,9 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
     private CityModel? _model;
     private Vector3 _origin;
     private PlacedPiece[] _placements = [];
-    private int _generation;
+    private volatile int _generation;
     private ModelViewSettings _settings;
+    private CitySpawnDisplay _spawnDisplay;
     private (int Column, int Row)? _lastCell;
     private volatile int[] _wanted = [];
     private volatile HashSet<int> _interest = [];
@@ -81,6 +83,20 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
     [ObservableProperty]
     private bool _isReady;
 
+    [ObservableProperty]
+    private bool _showEnemies = true;
+
+    [ObservableProperty]
+    private bool _showPickups = true;
+
+    [ObservableProperty]
+    private bool _showSpawnModels = true;
+
+    private CitySpawnDisplay VisibleSpawns =>
+        (ShowEnemies ? CitySpawnDisplay.Enemies : 0) |
+        (ShowPickups ? CitySpawnDisplay.Pickups : 0) |
+        (ShowSpawnModels ? CitySpawnDisplay.Models : 0);
+
     /// <summary>Radius around the camera, in pieces (32768 units), that is drawn.</summary>
     [ObservableProperty]
     private double _drawRadius = 6;
@@ -93,11 +109,11 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
     [ObservableProperty]
     private double _flySpeed = 6000;
 
-    /// <summary>The overview map: the cropped grid, one pixel per cell.</summary>
+    /// <summary>The overview map: the cropped grid and the projected pickup origins.</summary>
     [ObservableProperty]
     private PixelImage? _mapImage;
 
-    /// <summary>Camera position and heading on the map (cells of <see cref="MapImage"/>, degrees) and the draw radius in cells.</summary>
+    /// <summary>Camera position and heading on the map (pixels of <see cref="MapImage"/>, degrees) and the draw radius in pixels.</summary>
     [ObservableProperty]
     private double _mapCameraX;
 
@@ -115,32 +131,51 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
         if (_model is null)
             return;
         var camera = FlyCamera.Position;
-        MapCameraX = (camera.X + _origin.X) / PieceSize - _mapMinColumn;
-        MapCameraZ = (camera.Z + _origin.Z) / PieceSize - _mapMinRow;
+        MapCameraX = ((camera.X + _origin.X) / PieceSize - _mapMinColumn) * MapPixelsPerPiece;
+        MapCameraZ = ((camera.Z + _origin.Z) / PieceSize - _mapMinRow) * MapPixelsPerPiece;
         MapHeading = FlyCamera.Yaw;
-        MapRadius = DrawRadius + 0.5;
+        MapRadius = (DrawRadius + 0.5) * MapPixelsPerPiece;
     }
 
     private void BuildMap()
     {
+        if (_model is not { } model || _placements.Length == 0)
+            return;
         const int margin = 1;
         _mapMinColumn = _placements.Min(p => p.Column) - margin;
         _mapMinRow = _placements.Min(p => p.Row) - margin;
-        int width = _placements.Max(p => p.Column) + margin + 1 - _mapMinColumn, height = _placements.Max(p => p.Row) + margin + 1 - _mapMinRow;
+        int width = (_placements.Max(p => p.Column) + margin + 1 - _mapMinColumn) * MapPixelsPerPiece;
+        int height = (_placements.Max(p => p.Row) + margin + 1 - _mapMinRow) * MapPixelsPerPiece;
         var pixels = new uint[width * height];
         Array.Fill(pixels, 0xFF1C1F24u);
+        var display = VisibleSpawns;
         foreach (var p in _placements)
-            pixels[(p.Row - _mapMinRow) * width + p.Column - _mapMinColumn] = 0xFF7C9CBCu;
+        {
+            int x = (p.Column - _mapMinColumn) * MapPixelsPerPiece;
+            int y = (p.Row - _mapMinRow) * MapPixelsPerPiece;
+            for (var row = 0; row < MapPixelsPerPiece; row++)
+                pixels.AsSpan((y + row) * width + x, MapPixelsPerPiece).Fill(0xFF7C9CBCu);
+            foreach (var spawn in model.Spawns(p.TileId))
+            {
+                if ((display & spawn.Kind) == 0)
+                    continue;
+                var position = spawn.Marker.Position;
+                int dx = (position.X + PlacedPiece.Size / 2) * MapPixelsPerPiece / PlacedPiece.Size;
+                int dy = (position.Z + PlacedPiece.Size / 2) * MapPixelsPerPiece / PlacedPiece.Size;
+                pixels[(y + dy) * width + x + dx] = spawn.Marker.Colour;
+            }
+        }
         MapImage = new PixelImage(width, height, pixels);
     }
 
     /// <summary>A click on the overview map: the camera moves above that place, keeping its height and heading.</summary>
     [RelayCommand]
-    private void MoveTo(System.Numerics.Vector2 cell)
+    private void MoveTo(Vector2 point)
     {
         if (_model is null)
             return;
         var at = FlyCamera.Position;
+        var cell = point / MapPixelsPerPiece;
         FlyCamera.Position = new Vector3((cell.X + _mapMinColumn) * PieceSize - _origin.X, at.Y, (cell.Y + _mapMinRow) * PieceSize - _origin.Z);
         CameraStamp++;
     }
@@ -157,6 +192,21 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
     }
 
     partial void OnFlySpeedChanged(double value) => FlyCamera.FixedSpeed = (float)value;
+
+    partial void OnShowEnemiesChanged(bool value) => RefreshSpawnDisplay();
+    partial void OnShowPickupsChanged(bool value) => RefreshSpawnDisplay();
+    partial void OnShowSpawnModelsChanged(bool value)
+    {
+        NewScene();
+        RefreshVisible();
+    }
+
+    private void RefreshSpawnDisplay()
+    {
+        BuildMap();
+        NewScene();
+        RefreshVisible();
+    }
 
     partial void OnCameraStampChanged(int value)
     {
@@ -217,12 +267,15 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
     {
         if (_model is not { } model)
             return;
-        _generation++;
-        _settings = SettingsOf(Options);
-        foreach (var piece in model.Pieces.Values)
-            piece.Mesh = null;
-        lock (_failed)
+        lock (_loaderGate)
+        {
+            _generation++;
+            _settings = SettingsOf(Options);
+            _spawnDisplay = VisibleSpawns;
+            foreach (var piece in model.Pieces.Values)
+                piece.Mesh = null;
             _failed.Clear();
+        }
         Scene = new CityScene { Atlas = model.Atlas, Settings = _settings, Generation = _generation };
         _lastCell = null;
     }
@@ -296,10 +349,7 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
         lock (_loaderGate)
         {
             _interest = [.. visible.Select(v => v.Instance.Piece.TileId)];
-            int[] failed;
-            lock (_failed)
-                failed = [.. _failed];
-            _wanted = visible.Select(v => v.Instance.Piece).Where(p => p.Mesh is null && !failed.Contains(p.TileId)).Select(p => p.TileId).Distinct().ToArray();
+            _wanted = visible.Select(v => v.Instance.Piece).Where(p => p.Mesh is null && !_failed.Contains(p.TileId)).Select(p => p.TileId).Distinct().ToArray();
             if (_wanted.Length > 0 && !_loaderRunning)
             {
                 _loaderRunning = true;
@@ -318,18 +368,19 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
             while (!_stop.IsCancellationRequested)
             {
                 int[] batch;
+                int generation;
+                ModelViewSettings settings;
+                CitySpawnDisplay spawnDisplay;
                 lock (_loaderGate)
                 {
                     batch = _wanted;
                     if (batch.Length == 0)
-                    {
-                        _loaderRunning = false;
                         return;
-                    }
                     _wanted = [];
+                    generation = _generation;
+                    settings = _settings;
+                    spawnDisplay = _spawnDisplay;
                 }
-                var generation = _generation;
-                var settings = _settings;
                 var model = _model!;
                 Parallel.ForEach(
                     batch,
@@ -338,16 +389,18 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
                     {
                         if (generation != _generation || !_interest.Contains(id))
                             return;
-                        var mesh = model.BuildMesh(id, settings);
-                        if (generation != _generation)
-                            return;
-                        if (mesh is null)
+                        var mesh = model.BuildMesh(id, settings, spawnDisplay);
+                        lock (_loaderGate)
                         {
-                            lock (_failed)
+                            if (generation != _generation)
+                                return;
+                            if (mesh is null)
+                            {
                                 _failed.Add(id);
-                            return;
+                                return;
+                            }
+                            model.Pieces[id].Mesh = mesh;
                         }
-                        model.Pieces[id].Mesh = mesh;
                         PostRefresh();
                     });
             }
@@ -358,7 +411,14 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
         finally
         {
             lock (_loaderGate)
+            {
                 _loaderRunning = false;
+                if (_wanted.Length > 0 && !_stop.IsCancellationRequested)
+                {
+                    _loaderRunning = true;
+                    _ = Task.Run(LoadLoop);
+                }
+            }
         }
     }
 
@@ -384,8 +444,13 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
         var instances = scene.Instances;
         var built = instances.Count(i => i.Piece.Mesh is not null);
         var triangles = instances.Sum(i => (long)(i.Piece.Mesh?.FillCount ?? 0)) / 3;
+        var enemies = ShowEnemies ? $", {CountSpawns(CitySpawnDisplay.Enemies):N0} enemies in range" : "";
+        var pickups = ShowPickups ? $", {CountSpawns(CitySpawnDisplay.Pickups):N0} pickups in range" : "";
         Status = $"{_model.Description}\nIn range {instances.Count} pieces (radius {DrawRadius:0} pieces), meshes ready {built}, about {triangles:N0} triangles drawn" +
+                 enemies + pickups +
                  (built < instances.Count ? " · loading…" : "");
+
+        int CountSpawns(CitySpawnDisplay kind) => instances.Sum(i => _model.Spawns(i.Piece.TileId).Count(s => s.Kind == kind));
     }
 
     public void Dispose()

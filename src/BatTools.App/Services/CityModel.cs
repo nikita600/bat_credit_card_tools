@@ -2,11 +2,25 @@ using System.Numerics;
 using BatTools.Formats;
 using BatTools.Formats.Containers;
 using BatTools.Formats.Exe;
+using BatTools.Formats.Levels;
 using BatTools.Formats.Maps;
+using BatTools.Formats.Models;
 using BatTools.Formats.World;
 using BatTools.Rendering;
 
 namespace BatTools.App.Services;
+
+[Flags]
+public enum CitySpawnDisplay
+{
+    None = 0,
+    Enemies = 1,
+    Pickups = 2,
+    Models = 4,
+}
+
+/// <summary>A spawn in the local coordinates of its map piece.</summary>
+public readonly record struct CitySpawn(CitySpawnDisplay Kind, ModelMarker Marker, ModelPart? Model);
 
 /// <summary>
 /// The pieces of a whole district laid out by its world grid <c>CMAP</c>: where each piece lies, where its geometry comes from
@@ -23,17 +37,18 @@ namespace BatTools.App.Services;
 /// </remarks>
 public sealed class CityModel
 {
-    private readonly IGameFiles _files;
     private readonly ChunkArchives _chunks;
     private readonly IReadOnlyList<int>? _uvFlags, _handlerFlags;
     private readonly Dictionary<string, TilePageSprites> _pages;
+    private readonly IReadOnlyDictionary<int, CitySpawn[]> _spawns;
 
-    private CityModel(IGameFiles files, ChunkArchives chunks, Dictionary<string, TilePageSprites> pages, SpriteAtlas atlas,
-        IReadOnlyList<PlacedPiece> placements, IReadOnlyDictionary<int, CityPiece> pieces, ExeInfo? exe, string description)
+    private CityModel(ChunkArchives chunks, Dictionary<string, TilePageSprites> pages, SpriteAtlas atlas,
+        IReadOnlyList<PlacedPiece> placements, IReadOnlyDictionary<int, CityPiece> pieces, IReadOnlyDictionary<int, CitySpawn[]> spawns,
+        ExeInfo? exe, string description)
     {
-        _files = files;
         _chunks = chunks;
         _pages = pages;
+        _spawns = spawns;
         Atlas = atlas;
         Placements = placements;
         Pieces = pieces;
@@ -53,6 +68,8 @@ public sealed class CityModel
     /// <summary>What was found, for the status line.</summary>
     public string Description { get; }
 
+    public IReadOnlyList<CitySpawn> Spawns(int tileId) => _spawns.TryGetValue(tileId, out var spawns) ? spawns : [];
+
     /// <summary>
     /// Opens the district whose <c>CMAP</c> is at <paramref name="gridPath"/> (<c>SECT1/E1.MCD/CMAP</c>); null with a <paramref name="reason"/>
     /// when the district has no chunk archive on the disc (the spare copy in <c>INGAME.MCD</c>, <c>IU</c>).
@@ -71,11 +88,25 @@ public sealed class CityModel
             return null;
         }
         var district = mcdName[..^4];
+        var level = FindLevel(files, exe, mcdPath);
 
         var own = directory + district + "_CHUNK.MCD";
         Func<int, string?> chunkOf;
         string? fallbackTexturesDirectory = null;
-        if (files.Exists(own))
+        string? exteriorModelArchive = null;
+        string? sharedInteriorChunk = null;
+        if (level is not null && exe is not null)
+        {
+            var singleArchive = exe.AssetPath(level.ChunkFile(0));
+            if (Enumerable.Range(1, LevelRecord.ChunkFileCount - 1).All(i => level.ChunkFile(i) == LevelRecord.NoFile))
+            {
+                chunkOf = _ => singleArchive;
+                sharedInteriorChunk = singleArchive;
+            }
+            else
+                chunkOf = group => ChunkGroups.FileIndex(group) is var i and >= 0 ? exe.AssetPath(level.ChunkFile(i)) : null;
+        }
+        else if (files.Exists(own))
         {
             chunkOf = _ => own;
         }
@@ -95,11 +126,16 @@ public sealed class CityModel
             chunkOf = group => ChunkGroups.FileIndex(group) is var i and >= 0 ? exterior[i] : null;
             exteriorDirectory ??= directory;
             fallbackTexturesDirectory = exteriorDirectory;
+            var day = exteriorDirectory + "E1.MCD";
+            if (district is not ("E1" or "E2" or "E3") && files.Exists(day))
+                exteriorModelArchive = day;
         }
 
         // Tile pages: the district's own archive (anywhere on the disc: IU_TPAGE.MCD lies in another folder than IU.MCD), else day 1.
         var tpageName = district + "_TPAGE.MCD";
-        var tpage = files.EnumeratePaths().FirstOrDefault(path => path.EndsWith(tpageName, StringComparison.OrdinalIgnoreCase) &&
+        var tpage = level is null ? null : exe?.AssetPath(level.TpageFile);
+        if (tpage is null || !files.Exists(tpage))
+            tpage = files.EnumeratePaths().FirstOrDefault(path => path.EndsWith(tpageName, StringComparison.OrdinalIgnoreCase) &&
                                                                  (path.Length == tpageName.Length || path[path.Length - tpageName.Length - 1] == '/'));
         var tpageNote = "";
         if (tpage is null && fallbackTexturesDirectory is not null && files.Exists(fallbackTexturesDirectory + "E1_TPAGE.MCD"))
@@ -117,9 +153,6 @@ public sealed class CityModel
                 pages.TryAdd(name, page);
             tpageNote = $" · {ownPages} pages of {tpageName}, the others from E1_TPAGE.MCD (a guess)";
         }
-        var atlas = SpriteAtlas.Pack(
-            pages.Values.SelectMany(p => p.Sprites).Where(s => s is { Width: > 0, Height: > 0 }).Select(s => s!), SpriteAtlas.MaxSize);
-
         var chunks = new ChunkArchives(files, chunkOf);
         var placements = new List<PlacedPiece>();
         var pieces = new Dictionary<int, CityPiece>();
@@ -137,35 +170,95 @@ public sealed class CityModel
             }
             placements.Add(placed);
         }
+        var spawns = LoadSpawns(files, chunks, pieces.Keys, pages, exteriorModelArchive ?? mcdPath, sharedInteriorChunk, exe);
+        var spawnSprites = spawns.Values.SelectMany(group => group).Select(spawn => spawn.Model).OfType<ModelPart>().SelectMany(part => part.Primitives
+            .Select(p => part.Textures?.Page(p.UvPage) is { } page && p.UvIndex < page.Count ? page[p.UvIndex] : null));
+        var atlas = SpriteAtlas.Pack(pages.Values.SelectMany(p => p.Sprites).Concat(spawnSprites)
+            .OfType<SpriteTexture>().Where(s => s.Width > 0 && s.Height > 0), SpriteAtlas.MaxSize);
         var description = $"{district}: {placements.Count} pieces on the grid ({pieces.Count} distinct), " +
                           $"{pages.Count} tile pages, atlas {atlas.Width} x {atlas.Height}" +
                           (missing > 0 ? $", {missing} cells name a piece that is not in the chunk archive" : "") +
                           (pages.Count == 0 ? $" · no tile pages: flat shading" : tpageNote);
-        return new CityModel(files, chunks, pages, atlas, placements, pieces, exe, description);
+        return new CityModel(chunks, pages, atlas, placements, pieces, spawns, exe, description);
     }
 
-    /// <summary>Builds the mesh of one piece for the given display settings (solid / edges / textured / culling / undrawn); null when the piece cannot be read.</summary>
-    public ModelScene? BuildMesh(int tileId, ModelViewSettings settings)
+    private static LevelRecord? FindLevel(IGameFiles files, ExeInfo? exe, string archive)
     {
-        MapPiece piece;
+        if (exe?.AssetPath(9) is not { } path || !files.Exists(path))
+            return null;
         try
         {
-            if (_chunks.Find(tileId) is not { } located)
-                return null;
-            piece = MapPiece.Read(_files.ReadRange(located.Archive, located.Entry.Offset, checked((int)located.Entry.Length)).Span);
+            return LevelDescriptors.Read(files.ReadAll(path).Span).Levels.FirstOrDefault(level =>
+                string.Equals(exe.AssetPath(level.MainFile), archive, StringComparison.OrdinalIgnoreCase)
+                && exe.AssetPath(level.ChunkFile(0)) is { } chunk && files.Exists(chunk));
         }
-        catch (Exception exception) when (exception is InvalidDataException or IOException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
         {
             return null;
         }
+    }
+
+    private static Dictionary<int, CitySpawn[]> LoadSpawns(IGameFiles files, ChunkArchives chunks, IEnumerable<int> tileIds,
+        Dictionary<string, TilePageSprites> pages, string district, string? sharedInteriorChunk, ExeInfo? exe)
+    {
+        var result = new Dictionary<int, CitySpawn[]>();
+        var textures = new Lazy<IReadOnlyList<TextureFormEntry>>(() => ModelTextureLoader.ScanDisc(files));
+        var models = new MapSpawnModelLoader.DistrictSpawnLibrary(files, district, sharedInteriorChunk, exe, () => textures.Value);
+        foreach (var tileId in tileIds)
+        {
+            if (chunks.Read(tileId) is not { } piece || piece.Enemies + piece.Pickups == 0)
+                continue;
+            var source = new MapTextureSource("", piece.TextureKeys.Select(k => SpritesOf(pages, k)).ToArray(), 0, "");
+            var spawns = new List<CitySpawn>(piece.Enemies + piece.Pickups);
+            foreach (var pickup in piece.PickupTable)
+                if (piece.SpawnPosition(pickup) is { } position)
+                    spawns.Add(new CitySpawn(CitySpawnDisplay.Pickups, new ModelMarker(position, 0xFF4BE0B6),
+                        models.Place(piece, pickup, position, source)));
+            foreach (var enemy in piece.EnemyTable)
+                if (piece.SpawnPosition(enemy) is { } position)
+                    spawns.Add(new CitySpawn(CitySpawnDisplay.Enemies, new ModelMarker(position, 0xFFFF6868),
+                        models.Place(piece, enemy, position, source)));
+            if (spawns.Count > 0)
+                result[tileId] = spawns.ToArray();
+        }
+        return result;
+    }
+
+    private static IReadOnlyList<SpriteTexture?>? SpritesOf(Dictionary<string, TilePageSprites> pages, MapTextureKey key) =>
+        key.IsUsed && pages.TryGetValue(key.PageName, out var page) && (page.Depth == 4) == key.Is4Bit ? page.Sprites : null;
+
+    /// <summary>Builds the mesh of one piece for the given display settings (solid / edges / textured / culling / undrawn); null when the piece cannot be read.</summary>
+    public ModelScene? BuildMesh(int tileId, ModelViewSettings settings,
+        CitySpawnDisplay display = CitySpawnDisplay.Enemies | CitySpawnDisplay.Pickups | CitySpawnDisplay.Models)
+    {
+        if (_chunks.Read(tileId) is not { } piece)
+            return null;
 
         var keys = piece.TextureKeys;
-        IReadOnlyList<SpriteTexture?> Table(int k) =>
-            keys[k].IsUsed && _pages.TryGetValue(keys[k].PageName, out var page) && (page.Depth == 4) == keys[k].Is4Bit ? page.Sprites : [];
+        IReadOnlyList<SpriteTexture?> Table(int k) => SpritesOf(_pages, keys[k]) ?? [];
         var textures = new ModelTextures(Table(0), _uvFlags, Enumerable.Range(1, 5).Select(Table).ToList());
-        var mesh = new ModelSceneBuilder().Build(piece.MeshVertices, piece.ResolvedPrimitives(_handlerFlags), settings, textures, null, Atlas);
+        var overlay = BuildSpawnOverlay(Spawns(tileId), display);
+        var mesh = new ModelSceneBuilder().Build(piece.MeshVertices, piece.ResolvedPrimitives(_handlerFlags), settings, textures, overlay, Atlas);
         mesh.Trim();
         return mesh;
+    }
+
+    private static ModelOverlay? BuildSpawnOverlay(IReadOnlyList<CitySpawn> spawns, CitySpawnDisplay display)
+    {
+        if (spawns.Count == 0 || (display & (CitySpawnDisplay.Enemies | CitySpawnDisplay.Pickups)) == 0)
+            return null;
+        var parts = new List<ModelPart>();
+        var markers = new List<ModelMarker>();
+        foreach (var spawn in spawns)
+        {
+            if ((display & spawn.Kind) == 0)
+                continue;
+            if ((display & CitySpawnDisplay.Models) != 0 && spawn.Model is { } part)
+                parts.Add(part);
+            else
+                markers.Add(spawn.Marker);
+        }
+        return new ModelOverlay(Parts: parts, Markers: markers);
     }
 
     /// <summary>World position of the middle of a piece, in units, with the grid origin at the corner of cell (0, 0).</summary>
@@ -178,9 +271,23 @@ public sealed class CityModel
         private readonly Lock _gate = new();
         private readonly Dictionary<string, McdEntry[]> _directories = [];
 
+        public MapPiece? Read(int tileId)
+        {
+            try
+            {
+                return Find(tileId) is { } located
+                    ? MapPiece.Read(files.ReadRange(located.Archive, located.Entry.Offset, checked((int)located.Entry.Length)).Span)
+                    : null;
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException)
+            {
+                return null;
+            }
+        }
+
         public (string Archive, McdEntry Entry)? Find(int tileId)
         {
-            if (chunkOf(tileId >> 8) is not { } archive)
+            if (chunkOf(tileId >> 8) is not { } archive || !files.Exists(archive))
                 return null;
             McdEntry[] entries;
             lock (_gate)

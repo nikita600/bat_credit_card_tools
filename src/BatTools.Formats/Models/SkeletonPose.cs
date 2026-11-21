@@ -4,7 +4,7 @@ namespace BatTools.Formats.Models;
 /// The pose of a skeleton at one key of an animation: <see cref="Skin"/> are the matrices the game hands to the skinning
 /// (<c>bones[i]</c> of <c>func_80029ABC</c>), <see cref="Joints"/> the origin of every bone frame in the posed model.
 /// </summary>
-public sealed class SkeletonPose(IReadOnlyList<FixedMatrix> skin, IReadOnlyList<(int X, int Y, int Z)> joints)
+public sealed class SkeletonPose(IReadOnlyList<FixedMatrix> skin, IReadOnlyList<(int X, int Y, int Z)> joints, FixedMatrix? actorMatrix = null)
 {
     /// <summary>Matrix of each bone (root first). A vertex of bone <c>i</c> in the file is transformed by it.</summary>
     public IReadOnlyList<FixedMatrix> Skin { get; } = skin;
@@ -14,13 +14,16 @@ public sealed class SkeletonPose(IReadOnlyList<FixedMatrix> skin, IReadOnlyList<
 
     /// <summary>
     /// Works out the bone matrices for <paramref name="key"/> exactly as <c>func_80029ABC</c> does (integer matrices, commands 0-10).
-    /// The actor matrix is the identity, and the root's translation is kept (the game drops its X and Z in one mode, <c>D_80069D76 == 1</c>).
+    /// The default actor matrix is the identity, and the root's translation is kept (the game drops its X and Z in one mode,
+    /// <c>D_80069D76 == 1</c>).
     /// </summary>
     /// <param name="rootMotion">
     /// False drops the root's X and Z translation (the game does that while <c>D_80069D76 == 1</c> and adds the difference to the actor's
     /// ground position instead), so a walking model stays in place.
     /// </param>
-    public static SkeletonPose Compute(ModelSkeleton skeleton, ModelAnimation animation, int key, SineTable sine, bool rootMotion = true)
+    /// <param name="actorMatrix">The outer matrix for the pose, applied before the first bone's transforms are composed.</param>
+    public static SkeletonPose Compute(ModelSkeleton skeleton, ModelAnimation animation, int key, SineTable sine, bool rootMotion = true,
+        FixedMatrix? actorMatrix = null)
     {
         if (animation.Tracks.Count < skeleton.TrackCount)
             throw new InvalidDataException(
@@ -101,8 +104,7 @@ public sealed class SkeletonPose(IReadOnlyList<FixedMatrix> skin, IReadOnlyList<
             {
                 if (!rootMotion)
                     c = c.WithTranslation(0, c.Translation(1), 0);
-                // out * c, then * a; with the identity actor matrix that is c * a.
-                skin[0] = FixedMatrix.Multiply(FixedMatrix.Multiply(FixedMatrix.Identity, c), a);
+                skin[0] = FixedMatrix.Multiply(FixedMatrix.Multiply(actorMatrix ?? FixedMatrix.Identity, c), a);
                 joints[0] = skin[0].Origin;
             }
             else
@@ -111,7 +113,7 @@ public sealed class SkeletonPose(IReadOnlyList<FixedMatrix> skin, IReadOnlyList<
                 skin[i] = FixedMatrix.Multiply(a, bone.After);
             }
         }
-        return new SkeletonPose(skin, joints);
+        return new SkeletonPose(skin, joints, actorMatrix);
     }
 
     /// <summary>
@@ -149,7 +151,16 @@ public sealed class SkeletonPose(IReadOnlyList<FixedMatrix> skin, IReadOnlyList<
     {
         var result = new ModelVertex[source.Count];
         for (var i = 0; i < result.Length; i++)
-            result[i] = source[i];
+        {
+            var v = source[i];
+            if (actorMatrix is null)
+                result[i] = v;
+            else
+            {
+                var (x, y, z) = actorMatrix.TransformVertex(v.X, v.Y, v.Z);
+                result[i] = new ModelVertex(x, y, z);
+            }
+        }
 
         for (var k = 0; k < skin.Bones.Count && k + 1 < Skin.Count; k++)
         {

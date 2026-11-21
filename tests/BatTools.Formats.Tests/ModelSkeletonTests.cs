@@ -271,6 +271,22 @@ public class ModelSkeletonTests
     }
 
     [Fact]
+    public void ActorMatrixScalesTheSkinAndJointTranslationsBeforePlacement()
+    {
+        var skeleton = ModelSkeleton.Read("S006", SkeletonChunk());
+        var animation = ModelAnimation.Read("N350", AnimationChunk());
+        var skin = ModelSkin.Read("W006", SkinChunk());
+        var actor = new FixedMatrix([256, 0, 0, 0, 256, 0, 0, 0, 256], [0, 0, 0]);
+        var pose = SkeletonPose.Compute(skeleton, animation, 0, SineTable.Computed, actorMatrix: actor);
+        ModelVertex[] source = [new(0, 1024, 0), new(32, 1024, 0), new(0, 1024, 0), new(16, 32, 48)];
+
+        Assert.Equal((0, 6, 0), pose.Joints[1]);
+        var result = pose.Apply(source, skin);
+        Assert.Equal(new ModelVertex(2, 6, 64), result[1]);
+        Assert.Equal(new ModelVertex(1, 2, 3), result[3]);
+    }
+
+    [Fact]
     public void PoseNeedsAnAnimationWithEnoughTracks()
     {
         var skeleton = ModelSkeleton.Read("S006", SkeletonChunk());

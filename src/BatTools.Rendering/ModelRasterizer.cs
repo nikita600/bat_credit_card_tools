@@ -38,15 +38,23 @@ public sealed record ModelTextures(
 /// <summary>A bone drawn as a line between two joints, in vertex units of the posed model.</summary>
 public readonly record struct SkeletonLine((int X, int Y, int Z) From, (int X, int Y, int Z) To, uint Colour);
 
+/// <summary>A coloured point at a scene position, drawn on top of the geometry.</summary>
+public readonly record struct ModelMarker(ModelVertex Position, uint Colour);
+
+/// <summary>Geometry in scene coordinates with its own sprite tables.</summary>
+public sealed record ModelPart(IReadOnlyList<ModelVertex> Vertices, IReadOnlyList<ModelPrimitive> Primitives, ModelTextures? Textures);
+
 /// <summary>
 /// Extras for a model drawn from a pose: <paramref name="Vertices"/> replace the mesh's vertices (same count; skinned),
 /// <paramref name="VertexColours"/> (<c>0xAARRGGBB</c> per vertex, interpolated over the polygons, replaces textures and grey) and
 /// <paramref name="Skeleton"/> lines and joint marks are drawn on top without depth test. <paramref name="Fit"/> are the points the
 /// view is framed on (default: the drawn vertices); an animation passes the extent of all its poses so the frame does not move.
+/// <paramref name="Markers"/> are drawn on top of the scene and the skeleton.
+/// <paramref name="Parts"/> share the mesh's camera and depth buffer and keep their own textures.
 /// </summary>
 public sealed record ModelOverlay(
     IReadOnlyList<ModelVertex>? Vertices = null, IReadOnlyList<uint>? VertexColours = null, IReadOnlyList<SkeletonLine>? Skeleton = null,
-    IReadOnlyList<ModelVertex>? Fit = null);
+    IReadOnlyList<ModelVertex>? Fit = null, IReadOnlyList<ModelMarker>? Markers = null, IReadOnlyList<ModelPart>? Parts = null);
 
 /// <summary>
 /// Scratch memory of <see cref="ModelRasterizer"/> kept between frames (depth buffer, projected vertices, triangle list), so drawing a
@@ -96,7 +104,7 @@ public static class ModelRasterizer
         var colours = overlay?.VertexColours is { } vc && vc.Count == vertices.Count ? vc : null;
         var pixels = target is { } given && given.Length >= width * height ? given : new uint[Math.Max(0, width * height)];
         buffers ??= new RasterBuffers();
-        if (vertices.Count == 0 || width < 2 || height < 2)
+        if ((vertices.Count == 0 && overlay?.Fit is not { Count: > 0 }) || width < 2 || height < 2)
         {
             if (width > 0 && height > 0)
                 Array.Fill(pixels, Background, 0, width * height);
@@ -132,57 +140,11 @@ public static class ModelRasterizer
             return new Vec(width / 2f + settings.PanX + x1 * scale, height / 2f + settings.PanY + y2 * scale, z2 * scale);
         }
 
-        var vertexCount = vertices.Count;
-        var projected = buffers.ProjectedFor(vertexCount);
-        for (var i = 0; i < vertexCount; i++)
-        {
-            var v = vertices[i];
-            projected[i] = Project(v.X, v.Y, v.Z);
-            if (colours is not null)
-            {
-                var argb = colours[i];
-                projected[i] = projected[i] with { R = (argb >> 16) & 0xFF, G = (argb >> 8) & 0xFF, B = argb & 0xFF };
-            }
-        }
-
         var depth = buffers.DepthFor(width * height);
-        Span<Vec> poly = stackalloc Vec[4];
-
-        bool[]? high = null;
-        if (settings.ClipAbove is { } clip)
-        {
-            high = new bool[vertexCount];
-            for (var i = 0; i < high.Length; i++)
-                high[i] = vertices[i].Y > clip;
-        }
-
-        // Pass 1 (serial, cheap): cull, shade and set up every triangle. Pass 2 (parallel): bands of rows are cleared and filled with
-        // the triangles in their original order, so the picture is the same as a serial draw.
         var triangles = buffers.Triangles;
         triangles.Clear();
         if (settings.Solid)
-        {
-            foreach (var primitive in primitives)
-            {
-                if (!TryGather(primitive, projected, vertexCount, settings.ShowUndrawn, poly, out var count) || IsClipped(primitive, count, high))
-                    continue;
-                var sprite = settings.Textured && colours is null ? AssignUv(primitive, count, textures, poly) : null;
-                for (var t = 1; t + 1 < count; t++)
-                {
-                    var a = poly[0];
-                    var b = poly[t];
-                    var c = poly[t + 1];
-                    var area = (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
-                    if (area == 0)
-                        continue;
-                    var facing = Facing(a, b, c);
-                    if (settings.CullBackfaces && facing > 0)
-                        continue;
-                    if (Triangle.TrySetup(a, b, c, Shade(a, b, c, facing), sprite, colours is not null, width, height, out var triangle))
-                        triangles.Add(triangle);
-                }
-            }
-        }
+            DrawParts(edges: false);
 
         var bands = (height + BandRows - 1) / BandRows;
         void DrawBand(int band)
@@ -201,17 +163,71 @@ public static class ModelRasterizer
                 DrawBand(band);
 
         if (settings.Edges)
+            DrawParts(edges: true);
+
+        void DrawParts(bool edges)
         {
+            DrawPart(vertices, primitives, textures, colours, settings.ClipAbove, edges);
+            if (overlay?.Parts is { } parts)
+                foreach (var part in parts)
+                    DrawPart(part.Vertices, part.Primitives, part.Textures, null, null, edges);
+        }
+
+        void DrawPart(IReadOnlyList<ModelVertex> vertices, IReadOnlyList<ModelPrimitive> primitives,
+            ModelTextures? textures, IReadOnlyList<uint>? colours, float? clipAbove, bool edges)
+        {
+            var vertexCount = vertices.Count;
+            var projected = buffers.ProjectedFor(vertexCount);
+            for (var i = 0; i < vertexCount; i++)
+            {
+                var v = vertices[i];
+                projected[i] = Project(v.X, v.Y, v.Z);
+                if (colours is not null)
+                {
+                    var argb = colours[i];
+                    projected[i] = projected[i] with { R = (argb >> 16) & 0xFF, G = (argb >> 8) & 0xFF, B = argb & 0xFF };
+                }
+            }
+
+            Span<Vec> poly = stackalloc Vec[4];
+
+            bool[]? high = null;
+            if (clipAbove is { } clip)
+            {
+                high = new bool[vertexCount];
+                for (var i = 0; i < high.Length; i++)
+                    high[i] = vertices[i].Y > clip;
+            }
+
             // In solid mode the lines are depth tested (with a small bias); in pure wireframe nothing is hidden.
             var bias = settings.Solid ? 0.01f * radius * scale : float.PositiveInfinity;
             foreach (var primitive in primitives)
             {
                 if (!TryGather(primitive, projected, vertexCount, settings.ShowUndrawn, poly, out var count) || IsClipped(primitive, count, high))
                     continue;
-                if (settings.CullBackfaces && Facing(poly[0], poly[1], poly[2]) > 0)
+                if (edges)
+                {
+                    if (settings.CullBackfaces && Facing(poly[0], poly[1], poly[2]) > 0)
+                        continue;
+                    for (var i = 0; i < count; i++)
+                        DrawLine(pixels, depth, width, height, poly[i], poly[(i + 1) % count], bias);
                     continue;
-                for (var i = 0; i < count; i++)
-                    DrawLine(pixels, depth, width, height, poly[i], poly[(i + 1) % count], bias);
+                }
+                var sprite = settings.Textured && colours is null ? AssignUv(primitive, count, textures, poly) : null;
+                for (var t = 1; t + 1 < count; t++)
+                {
+                    var a = poly[0];
+                    var b = poly[t];
+                    var c = poly[t + 1];
+                    var area = (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
+                    if (area == 0)
+                        continue;
+                    var facing = Facing(a, b, c);
+                    if (settings.CullBackfaces && facing > 0)
+                        continue;
+                    if (Triangle.TrySetup(a, b, c, Shade(a, b, c, facing), sprite, colours is not null, width, height, out var triangle))
+                        triangles.Add(triangle);
+                }
             }
         }
 
@@ -223,10 +239,16 @@ public static class ModelRasterizer
                 var from = Project(line.From.X, line.From.Y, line.From.Z);
                 var to = Project(line.To.X, line.To.Y, line.To.Z);
                 DrawLine(pixels, depth, width, height, from, to, float.PositiveInfinity, line.Colour);
-                DrawJoint(pixels, width, height, from);
-                DrawJoint(pixels, width, height, to);
+                DrawPoint(pixels, width, height, from, 2, 0xFFFFE040);
+                DrawPoint(pixels, width, height, to, 2, 0xFFFFE040);
             }
         }
+        if (overlay?.Markers is { } markers)
+            foreach (var marker in markers)
+            {
+                var p = marker.Position;
+                DrawPoint(pixels, width, height, Project(p.X, p.Y, p.Z), 4, marker.Colour);
+            }
         return pixels;
     }
 
@@ -242,14 +264,14 @@ public static class ModelRasterizer
         return true;
     }
 
-    private static void DrawJoint(uint[] pixels, int width, int height, Vec at)
+    private static void DrawPoint(uint[] pixels, int width, int height, Vec at, int radius, uint colour)
     {
-        for (var dy = -2; dy <= 2; dy++)
-        for (var dx = -2; dx <= 2; dx++)
+        for (var dy = -radius; dy <= radius; dy++)
+        for (var dx = -radius; dx <= radius; dx++)
         {
             int x = (int)at.X + dx, y = (int)at.Y + dy;
             if ((uint)x < (uint)width && (uint)y < (uint)height)
-                pixels[y * width + x] = 0xFFFFE040;
+                pixels[y * width + x] = colour;
         }
     }
 

@@ -51,7 +51,7 @@ public readonly record struct MapTextureKey(ushort Key, ushort Extra)
 /// <summary>
 /// A map piece <c>FORM 0000</c> with a <c>MAP0</c> chunk: header (0x84 bytes), tables and the 64 x 64 cell table
 /// (see <c>docs/file_formats/maps_and_levels.md</c>). The source bytes are kept, so <see cref="Write"/> reproduces the file;
-/// the cell records, vertices, primitive records and texture animation records are parsed; the other tables are left as they are.
+/// The cell records, geometry, scripts, enemies, pickups and texture animation records are parsed.
 /// </summary>
 public sealed class MapPiece
 {
@@ -59,6 +59,8 @@ public sealed class MapPiece
     public const string ChunkId = "MAP0";
     public const int HeaderSize = 0x84;
     public const int GridSide = 64;
+    public const int CellSize = 512;
+    public const int PieceSize = GridSide * CellSize;
     public const int CellTableSize = GridSide * GridSide * MapCell.Size;
 
     private readonly byte[] _source;
@@ -66,7 +68,7 @@ public sealed class MapPiece
 
     private MapPiece(byte[] source, int chunkStart, int chunkSize, IReadOnlyList<MapCell> cells,
         IReadOnlyList<ModelVertex> meshVertices, IReadOnlyList<ModelPrimitive> meshPrimitives, IReadOnlyList<ushort> animationUv,
-        IReadOnlyList<MapScript> scriptTable)
+        IReadOnlyList<MapScript> scriptTable, IReadOnlyList<MapEnemy> enemyTable, IReadOnlyList<MapPickup> pickupTable)
     {
         _source = source;
         _chunkStart = chunkStart;
@@ -76,10 +78,15 @@ public sealed class MapPiece
         MeshPrimitives = meshPrimitives;
         AnimationUv = animationUv;
         ScriptTable = scriptTable;
+        EnemyTable = enemyTable;
+        PickupTable = pickupTable;
     }
 
     /// <summary>The scripts of the script section (<c>H+0x38</c>, body relative), in file order; <see cref="Scripts"/> of them.</summary>
     public IReadOnlyList<MapScript> ScriptTable { get; }
+
+    public IReadOnlyList<MapEnemy> EnemyTable { get; }
+    public IReadOnlyList<MapPickup> PickupTable { get; }
 
     /// <summary>
     /// The vertices in the layout of a model: the pairs at <c>H+0x04</c> are <c>(x, y)</c> (y is the vertical axis, 0..~9000) and the
@@ -126,6 +133,56 @@ public sealed class MapPiece
     }
 
     public MapCell Cell(int column, int row) => Cells[row * GridSide + column];
+
+    /// <summary>The enemy starts in the middle of its cell. Coordinates match the map mesh.</summary>
+    public ModelVertex? SpawnPosition(MapEnemy enemy) =>
+        SpawnPosition((enemy.X & -CellSize) + CellSize / 2, (enemy.Z & -CellSize) + CellSize / 2, false);
+
+    /// <summary>The pickup keeps its stored x/z offsets. Coordinates match the map mesh.</summary>
+    public ModelVertex? SpawnPosition(MapPickup pickup) => SpawnPosition(pickup.X, pickup.Z, pickup.UnderCeiling);
+
+    private ModelVertex? SpawnPosition(int x, int z, bool underCeiling)
+    {
+        if ((uint)x >= PieceSize || (uint)z >= PieceSize)
+            return null;
+        var cell = Cell(x / CellSize, z / CellSize);
+        var y = underCeiling && cell.Ceiling != 0 && (cell.Flags & 8) == 0
+            ? cell.Ceiling * 32 - 0x500
+            : StaticFloorHeight(cell, x % CellSize, z % CellSize);
+        return new ModelVertex((short)(x - PieceSize / 2), (short)y, (short)(z - PieceSize / 2));
+    }
+
+    // Fixed terrain from GetMessageVerticalOffset. Dynamic heights depend on the running level.
+    private static int StaticFloorHeight(MapCell cell, int x, int z)
+    {
+        if ((cell.Flags & 4) != 0)
+            return 0;
+        var offset = cell.Kind switch
+        {
+            0x0D => z <= 0x100 ? 0x100 : 0x80,
+            0x8D => z <= 0x100 ? 0x80 : 0x100,
+            0x4D => x <= 0x100 ? 0x80 : 0x100,
+            0xCD => x <= 0x100 ? 0x100 : 0x80,
+            0x0E => (4 - z / 128) * 128,
+            0x8E => (1 + z / 128) * 128,
+            0x4E => (1 + x / 128) * 128,
+            0xCE => (4 - x / 128) * 128,
+            0x0F => (4 - z / 128) * 256,
+            0x8F => (1 + z / 128) * 256,
+            0x4F => (1 + x / 128) * 256,
+            0xCF => (4 - x / 128) * 256,
+            0x05 or 0x07 => -z,
+            0x85 or 0x87 => z - 511,
+            0x45 or 0x47 => x - 511,
+            0xC5 or 0xC7 => -x,
+            0x04 or 0x08 => -(z / 2),
+            0x84 or 0x88 => -((511 - z) / 2),
+            0x44 or 0x48 => -((511 - x) / 2),
+            0xC4 or 0xC8 => -(x / 2),
+            _ => 0,
+        };
+        return cell.Floor * 32 + offset;
+    }
 
     // Header counts (all u16, little endian).
     public int Vertices => U16(0x4C);
@@ -188,7 +245,26 @@ public sealed class MapPiece
         var cells = new MapCell[GridSide * GridSide];
         for (var i = 0; i < cells.Length; i++)
             cells[i] = new MapCell(payload.Slice((int)cellsOffset + i * MapCell.Size, MapCell.Size).ToArray());
-        return new MapPiece(data.ToArray(), chunk.DataOffset, chunk.Size, cells, vertices, primitives, animationUv, scriptTable);
+        var source = data.ToArray();
+        var chunkBytes = source.AsMemory(chunk.DataOffset, chunk.Size);
+        var enemies = ReadBodyRecords(chunkBytes, 0x24, 0x58, MapEnemy.Size, "enemy", static (i, r) => new MapEnemy(i, r));
+        var pickups = ReadBodyRecords(chunkBytes, 0x28, 0x5A, MapPickup.Size, "pickup", static (i, r) => new MapPickup(i, r));
+        return new MapPiece(source, chunk.DataOffset, chunk.Size, cells, vertices, primitives, animationUv, scriptTable, enemies, pickups);
+    }
+
+    private static T[] ReadBodyRecords<T>(ReadOnlyMemory<byte> payload, int offsetField, int countField, int size,
+        string name, Func<int, ReadOnlyMemory<byte>, T> read)
+    {
+        var count = BinaryPrimitives.ReadUInt16LittleEndian(payload.Span[countField..]);
+        if (count == 0)
+            return [];
+        var at = HeaderSize + (long)BinaryPrimitives.ReadUInt32LittleEndian(payload.Span[offsetField..]);
+        if (at + count * size > payload.Length)
+            throw new InvalidDataException($"MAP0: {count} {name} records at H+0x{at:X} run past the chunk ({payload.Length} bytes).");
+        var records = new T[count];
+        for (var i = 0; i < count; i++)
+            records[i] = read(i, payload.Slice((int)at + i * size, size));
+        return records;
     }
 
     private static ModelVertex[] ReadVertices(ReadOnlySpan<byte> payload)

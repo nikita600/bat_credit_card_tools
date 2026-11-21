@@ -186,16 +186,16 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             var files = _image;
-            var (bytes, textures, mapTextures) = await Task.Run(() =>
+            var (bytes, textures, map) = await Task.Run(() =>
             {
                 var content = node.ReadContent();
-                return files is null
-                    ? (content, null, null)
-                    : (content, LoadModelTextures(files, node, content), LoadMapTextures(files, node, content));
+                if (files is null)
+                    return (content, null, null);
+                return (content, LoadModelTextures(files, node, content), LoadMapAssets(files, node, content));
             });
             if (version == _selectionVersion)
             {
-                var viewer = CreateViewer(node, bytes, textures, mapTextures);
+                var viewer = CreateViewer(node, bytes, textures, map);
                 if (viewer is ModelViewerViewModel models)
                     models.PickSavePath = name => _window.PickSaveFileAsync("Export glTF", name, "glb", "Binary glTF (*.glb)");
                 Viewer = viewer;
@@ -209,7 +209,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Picks the viewer for a node by its content; the hex dump is the fallback.</summary>
-    private ViewerViewModel CreateViewer(TreeNodeViewModel node, ReadOnlyMemory<byte> bytes, ModelTextureSet? modelTextures = null, MapTextureSet? mapTextures = null)
+    private ViewerViewModel CreateViewer(TreeNodeViewModel node, ReadOnlyMemory<byte> bytes, ModelTextureSet? modelTextures = null,
+        MapViewerAssets? map = null)
     {
         if (node.Kind is NodeKind.File or NodeKind.McdSubFile or NodeKind.IffForm && TexturePageSet.IsTextureForm(bytes.Span))
         {
@@ -293,7 +294,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             try
             {
-                return new MapViewerViewModel(node, MapPiece.Read(bytes.Span), bytes.Length, ViewOptions, mapTextures);
+                return new MapViewerViewModel(node, map?.Piece ?? MapPiece.Read(bytes.Span), bytes.Length,
+                    ViewOptions, map?.Textures, map?.SpawnModels);
             }
             catch (InvalidDataException exception)
             {
@@ -406,20 +408,42 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Tile page candidates of a map piece (null for anything else). Runs on a worker thread; failures only mean "no textures".</summary>
-    private MapTextureSet? LoadMapTextures(IGameFiles files, TreeNodeViewModel node, ReadOnlyMemory<byte> bytes)
+    private sealed record MapViewerAssets(MapPiece Piece, MapTextureSet? Textures, IReadOnlyDictionary<string, MapSpawnModels>? SpawnModels);
+
+    /// <summary>Reads the map and its optional assets on the worker thread.</summary>
+    private MapViewerAssets? LoadMapAssets(IGameFiles files, TreeNodeViewModel node, ReadOnlyMemory<byte> bytes)
     {
         if (node.Kind is not (NodeKind.File or NodeKind.McdSubFile) || !MapPiece.IsMapForm(bytes.Span))
             return null;
+        MapPiece piece;
         try
         {
-            var (_, note, _, exe) = _exeData ??= ReadExeData(files);
-            return MapTextureLoader.Load(files, node.Path, MapPiece.Read(bytes.Span), exe, note);
+            piece = MapPiece.Read(bytes.Span);
         }
-        catch (Exception exception) when (exception is InvalidDataException or IOException)
+        catch (InvalidDataException)
         {
             return null;
         }
+
+        var (_, note, _, exe) = _exeData ??= ReadExeData(files);
+        MapTextureSet? textures = null;
+        try
+        {
+            textures = MapTextureLoader.Load(files, node.Path, piece, exe, note);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+        }
+        IReadOnlyDictionary<string, MapSpawnModels>? models = null;
+        try
+        {
+            models = MapSpawnModelLoader.Load(files, node.Path, piece, textures, exe,
+                () => _discTextureForms ??= ModelTextureLoader.ScanDisc(files));
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+        }
+        return new MapViewerAssets(piece, textures, models);
     }
 
     /// <summary>

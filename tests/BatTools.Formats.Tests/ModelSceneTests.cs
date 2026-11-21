@@ -332,6 +332,46 @@ public class ModelSceneTests
     }
 
     [Fact]
+    public void MarkersRenderWithNoMapGeometryAndClearWhenTheSceneIsRebuilt()
+    {
+        const int size = 64;
+        const uint colour = 0xFF4BE0B6;
+        var origin = new ModelVertex(0, 0, 0);
+        var overlay = new ModelOverlay(Fit: [origin], Markers: [new ModelMarker(origin, colour)]);
+        var builder = new ModelSceneBuilder();
+        var scene = builder.Build([], [], Solid, overlay: overlay);
+
+        Assert.False(scene.IsEmpty);
+        Assert.Equal(1, scene.MarkerCount);
+        Assert.Equal(0, scene.JointCount);
+        var pixels = ModelRasterizer.Render([], [], Solid, size, size, overlay: overlay);
+        Assert.Equal(colour, pixels[(size / 2) * size + size / 2]);
+
+        builder.Build([], [], Solid, overlay: overlay with { Markers = null });
+        Assert.True(scene.IsEmpty);
+        Assert.Equal(0, scene.MarkerCount);
+    }
+
+    [Fact]
+    public void PlacedModelUsesItsOwnTextureAndSharesTheMapDepthBuffer()
+    {
+        const int size = 64;
+        var ground = new ModelTextures([Sprite(2, 2, 0xFFFF0000)]);
+        var model = new ModelTextures([Sprite(2, 2, 0xFF00FF00)]);
+        var quad = new[] { Prim(0, 1, 2, 3, Quad) };
+        var vertices = SquareVertices.Select(v => v with { Z = 1 }).ToArray();
+        var overlay = new ModelOverlay(Parts: [new ModelPart(vertices, quad, model)]);
+        var scene = new ModelSceneBuilder().Build(SquareVertices, quad, Solid, ground, overlay);
+
+        Assert.Equal(12, scene.FillCount);
+        Assert.Equal(2, scene.Atlas!.Count);
+        Assert.NotEqual((scene.Fill[0].RectX, scene.Fill[0].RectY), (scene.Fill[6].RectX, scene.Fill[6].RectY));
+        var pixels = ModelRasterizer.Render(SquareVertices, quad, Solid, size, size, ground, overlay);
+        Assert.NotEqual(0u, pixels[(size / 2) * size + size / 2] & 0x0000FF00);
+        Assert.Equal(0u, pixels[(size / 2) * size + size / 2] & 0x00FF0000);
+    }
+
+    [Fact]
     public void RebuildingReusesTheSceneAndBumpsTheVersion()
     {
         var builder = new ModelSceneBuilder();

@@ -116,11 +116,12 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         layout(location = 1) in vec4 aColour;
         uniform mat4 uClip;
         uniform float uPointSize;
+        uniform vec3 uOffset;
         out vec4 vColour;
         void main() {
             vColour = aColour;
             gl_PointSize = uPointSize;
-            gl_Position = uClip * vec4(aPos, 1.0);
+            gl_Position = uClip * vec4(aPos + uOffset, 1.0);
         }
         """;
 
@@ -149,17 +150,12 @@ public sealed unsafe class ModelGlRenderer : IDisposable
 
         _fill = new Program(gl, es, FillVertexShader, FillFragmentShader, "uClip", "uRot", "uAtlas", "uViewDir", "uEye", "uPersp", "uOffset");
         _edge = new Program(gl, es, EdgeVertexShader, EdgeFragmentShader, "uClip", "uViewDir", "uEye", "uPersp", "uBias", "uCull", "uOffset");
-        _colour = new Program(gl, es, ColourVertexShader, ColourFragmentShader, "uClip", "uPointSize");
+        _colour = new Program(gl, es, ColourVertexShader, ColourFragmentShader, "uClip", "uPointSize", "uOffset");
 
         _fillMesh = NewFillMesh(gl);
         _edgeMesh = NewEdgeMesh(gl);
-        var colourStride = (uint)Unsafe.SizeOf<ColourVertex>();
-        _boneMesh = new Mesh(gl, colourStride,
-            new Attribute(0, 3, VertexAttribPointerType.Float, false, 0),
-            new Attribute(1, 4, VertexAttribPointerType.UnsignedByte, true, 12));
-        _jointMesh = new Mesh(gl, colourStride,
-            new Attribute(0, 3, VertexAttribPointerType.Float, false, 0),
-            new Attribute(1, 4, VertexAttribPointerType.UnsignedByte, true, 12));
+        _boneMesh = NewColourMesh(gl);
+        _jointMesh = NewColourMesh(gl);
 
         _dummyTexture = CreateTexture(1, 1, [255, 255, 255, 255]);
     }
@@ -170,6 +166,10 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         new Attribute(2, 4, VertexAttribPointerType.Float, false, 20),
         new Attribute(3, 4, VertexAttribPointerType.UnsignedByte, true, 36),
         new Attribute(4, 1, VertexAttribPointerType.Float, false, 40));
+
+    private static Mesh NewColourMesh(GL gl) => new(gl, (uint)Unsafe.SizeOf<ColourVertex>(),
+        new Attribute(0, 3, VertexAttribPointerType.Float, false, 0),
+        new Attribute(1, 4, VertexAttribPointerType.UnsignedByte, true, 12));
 
     private static Mesh NewEdgeMesh(GL gl) => new(gl, (uint)Unsafe.SizeOf<EdgeVertex>(),
         new Attribute(0, 3, VertexAttribPointerType.Float, false, 0),
@@ -272,18 +272,28 @@ public sealed unsafe class ModelGlRenderer : IDisposable
             gl.DepthFunc(DepthFunction.Less);
         }
 
-        if (scene.BoneCount > 0)
+        if (scene.BoneCount > 0 || scene.MarkerCount > 0)
         {
-            // Bones and joints are always on top.
+            // Bones, joints and map markers are always on top.
             gl.Disable(EnableCap.DepthTest);
             gl.UseProgram(_colour.Id);
             gl.UniformMatrix4(_colour.Uniform("uClip"), false, clip);
-            gl.Uniform1(_colour.Uniform("uPointSize"), 1f);
-            gl.BindVertexArray(_boneMesh.Vao);
-            gl.DrawArrays(PrimitiveType.Lines, 0, (uint)scene.BoneCount);
-            gl.Uniform1(_colour.Uniform("uPointSize"), 5f);
-            gl.BindVertexArray(_jointMesh.Vao);
-            gl.DrawArrays(PrimitiveType.Points, 0, (uint)scene.JointCount);
+            gl.Uniform3(_colour.Uniform("uOffset"), 0f, 0f, 0f);
+            if (scene.BoneCount > 0)
+            {
+                gl.Uniform1(_colour.Uniform("uPointSize"), 1f);
+                gl.BindVertexArray(_boneMesh.Vao);
+                gl.DrawArrays(PrimitiveType.Lines, 0, (uint)scene.BoneCount);
+                gl.Uniform1(_colour.Uniform("uPointSize"), 5f);
+                gl.BindVertexArray(_jointMesh.Vao);
+                gl.DrawArrays(PrimitiveType.Points, 0, (uint)scene.JointCount);
+            }
+            if (scene.MarkerCount > 0)
+            {
+                gl.Uniform1(_colour.Uniform("uPointSize"), 9f);
+                gl.BindVertexArray(_jointMesh.Vao);
+                gl.DrawArrays(PrimitiveType.Points, scene.JointCount, (uint)scene.MarkerCount);
+            }
             gl.Enable(EnableCap.DepthTest);
         }
 
@@ -412,6 +422,24 @@ public sealed unsafe class ModelGlRenderer : IDisposable
             gl.DepthFunc(DepthFunction.Less);
         }
 
+        if (ready.Any(r => r.Gpu.Markers is not null))
+        {
+            gl.Disable(EnableCap.DepthTest);
+            gl.UseProgram(_colour.Id);
+            gl.UniformMatrix4(_colour.Uniform("uClip"), false, clip);
+            gl.Uniform1(_colour.Uniform("uPointSize"), 9f);
+            var markerOffset = _colour.Uniform("uOffset");
+            foreach (var (gpu, at) in ready)
+            {
+                if (gpu.Markers is not { } markers)
+                    continue;
+                gl.Uniform3(markerOffset, at.X, at.Y, at.Z);
+                gl.BindVertexArray(markers.Vao);
+                gl.DrawArrays(PrimitiveType.Points, 0, (uint)gpu.MarkerCount);
+            }
+            gl.Enable(EnableCap.DepthTest);
+        }
+
         gl.BindVertexArray(0);
         gl.UseProgram(0);
         CheckError();
@@ -444,6 +472,8 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         public required Mesh Edge { get; init; }
         public int FillCount { get; init; }
         public int EdgeCount { get; init; }
+        public Mesh? Markers { get; init; }
+        public int MarkerCount { get; init; }
 
         public static GpuPiece Create(GL gl, ModelScene mesh)
         {
@@ -451,13 +481,24 @@ public sealed unsafe class ModelGlRenderer : IDisposable
             var edge = NewEdgeMesh(gl);
             fill.Upload(gl, mesh.Fill);
             edge.Upload(gl, mesh.Edges);
-            return new GpuPiece { Fill = fill, Edge = edge, FillCount = mesh.FillCount, EdgeCount = mesh.EdgeCount };
+            Mesh? markers = null;
+            if (mesh.MarkerCount > 0)
+            {
+                markers = NewColourMesh(gl);
+                markers.Upload(gl, mesh.Points[mesh.JointCount..]);
+            }
+            return new GpuPiece
+            {
+                Fill = fill, Edge = edge, FillCount = mesh.FillCount, EdgeCount = mesh.EdgeCount,
+                Markers = markers, MarkerCount = mesh.MarkerCount,
+            };
         }
 
         public void Dispose(GL gl)
         {
             Fill.Dispose(gl);
             Edge.Dispose(gl);
+            Markers?.Dispose(gl);
         }
     }
 
@@ -501,7 +542,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         _fillMesh.Upload(_gl, scene.Fill);
         _edgeMesh.Upload(_gl, scene.Edges);
         _boneMesh.Upload(_gl, scene.Bones);
-        _jointMesh.Upload(_gl, scene.Joints);
+        _jointMesh.Upload(_gl, scene.Points);
         _uploaded = scene;
         _uploadedVersion = scene.Version;
     }
