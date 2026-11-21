@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using BatTools.App.Services;
+using BatTools.Formats.Maps;
 using BatTools.Formats.Textures;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -17,30 +19,43 @@ public sealed record PaletteChoice(string Label, int? Palette)
 }
 
 /// <summary>One line of the sprite list.</summary>
-public sealed record SpriteItem(int Index, TextureBound Bound, string Text)
+public sealed record SpriteItem(TextureRegion Region, string Text)
 {
     public override string ToString() => Text;
 }
 
 /// <summary>A page of the form for the page list.</summary>
-public sealed record TexturePageItem(TexturePage Page, string Title, string Detail);
+public sealed record TexturePageItem(string Title, string Detail, TextureImage? Image,
+    IReadOnlyList<ushort[]> Palettes, IReadOnlyList<SpriteItem> Sprites, string? TileArchive = null);
 
-/// <summary>Viewer for <c>FORM _GFX</c>: texture pages with their palettes and bound rectangles.</summary>
+/// <summary>Viewer for indexed texture pages with their palettes and sprite rectangles.</summary>
 public sealed partial class TexturePageViewerViewModel : ViewerViewModel
 {
-    private const string SpritePalettesLabel = "Own palette per sprite (B)";
-
     public TexturePageViewerViewModel(TreeNodeViewModel node, IReadOnlyList<TexturePage> pages)
+        : this(node.Path, $"FORM _GFX · {pages.Count} pages", pages.Select(Describe), isMap: false)
     {
-        Title = node.Path;
-        Summary = $"FORM _GFX · {pages.Count} pages";
+    }
+
+    public TexturePageViewerViewModel(string title, DistrictTilePages pages)
+        : this(title, $"{pages.Pages.Count} map tile pages{pages.Note}", pages.Pages.Select(Describe), isMap: true)
+    {
+    }
+
+    private TexturePageViewerViewModel(string title, string summary, IEnumerable<TexturePageItem> pages, bool isMap)
+    {
+        Title = title;
+        Summary = summary;
+        SpriteHeading = isMap ? "Tiles (MBX records)" : "Sprites (B records)";
+        BoundsHeading = isMap ? "Show tile bounds" : "Show sprite bounds";
         foreach (var page in pages)
-            Pages.Add(new TexturePageItem(page, $"page {page.Key}", Describe(page)));
+            Pages.Add(page);
         SelectedPage = Pages.FirstOrDefault();
     }
 
     public string Title { get; }
     public string Summary { get; }
+    public string SpriteHeading { get; }
+    public string BoundsHeading { get; }
 
     public ObservableCollection<TexturePageItem> Pages { get; } = [];
     public ObservableCollection<PaletteChoice> PaletteChoices { get; } = [];
@@ -83,30 +98,26 @@ public sealed partial class TexturePageViewerViewModel : ViewerViewModel
         PaletteChoices.Clear();
         Sprites.Clear();
         SelectedSprite = null;
-        var page = value?.Page;
+        var page = value;
         if (page is null)
         {
+            BoundRects = [];
             SelectedPalette = null;
             Render();
             return;
         }
 
-        var paletteCount = page.Clut?.Palettes.Count ?? 0;
-        if (page.Bounds is { Count: > 0 } && paletteCount > 0)
-            PaletteChoices.Add(new PaletteChoice(SpritePalettesLabel, null));
+        var paletteCount = page.Palettes.Count;
+        if (page.Sprites.Count > 0 && paletteCount > 0 && (page.TileArchive is null || page.Image?.Depth == 4))
+            PaletteChoices.Add(new PaletteChoice(page.TileArchive is null ? "Own palette per sprite (B)" : "Own palette per tile (MBX)", null));
         for (var i = 0; i < paletteCount; i++)
             PaletteChoices.Add(new PaletteChoice($"Palette {i}", i));
         if (paletteCount == 0)
             PaletteChoices.Add(new PaletteChoice("No CLUT: grey ramp", -1));
 
-        if (page.Bounds is { } bounds)
-            for (var i = 0; i < bounds.Count; i++)
-            {
-                var b = bounds[i];
-                var extra = b.Unused != 0 ? $"  byte5 0x{b.Unused:X2}" : "";
-                Sprites.Add(new SpriteItem(i, b, $"#{i,-3} x {b.X,3} y {b.Y,3}  {b.Width,3}x{b.Height,-3} pal {b.Palette}{extra}"));
-            }
-        BoundRects = page.Bounds?.Select(b => new OverlayRect(b.X, b.Y, b.Width, b.Height)).ToList() ?? [];
+        foreach (var sprite in page.Sprites)
+            Sprites.Add(sprite);
+        BoundRects = page.Sprites.Select(s => RectOf(s.Region)).ToArray();
 
         if (SelectedPalette == PaletteChoices[0])
             Render();
@@ -117,29 +128,32 @@ public sealed partial class TexturePageViewerViewModel : ViewerViewModel
     partial void OnSelectedPaletteChanged(PaletteChoice? value) => Render();
 
     partial void OnSelectedSpriteChanged(SpriteItem? value) =>
-        Highlight = value is { Bound: var b } ? new OverlayRect(b.X, b.Y, b.Width, b.Height) : null;
+        Highlight = value is { Region: var region } ? RectOf(region) : null;
+
+    private static OverlayRect RectOf(TextureRegion region) => new(region.X, region.Y, region.Width, region.Height);
 
     private void Render()
     {
-        var page = SelectedPage?.Page;
+        var page = SelectedPage;
         if (page?.Image is not { } image)
         {
             Image = null;
             PaletteImage = null;
-            PageInfo = page is null ? "" : $"page {page.Key} has no T chunk: nothing to draw.";
+            PageInfo = page is null ? "" : $"{page.Title} has no T chunk: nothing to draw.";
             return;
         }
 
-        var palettes = page.Clut?.Palettes.Select(p => TextureDecoder.PaletteToArgb(p)).ToList() ?? [];
+        var palettes = page.Palettes.Select(p => page.TileArchive is null
+            ? TextureDecoder.PaletteToArgb(p) : MapTilePage.PaletteToArgb(image.Depth, p)).ToList();
         var fallback = palettes.Count > 0 ? palettes[0] : TextureDecoder.GreyRamp(image.Depth);
         var info = $"{TextureImage.Width}x{image.Height}, {image.Depth} bpp";
 
         uint[] pixels;
-        if (SelectedPalette is { Palette: null } && page.Bounds is { } bounds)
+        if (SelectedPalette is { Palette: null } && page.Sprites.Count > 0)
         {
-            pixels = TextureDecoder.DecodeSprites(image, palettes, fallback, bounds, out var missing);
+            pixels = TextureDecoder.DecodeRegions(image, palettes, fallback, page.Sprites.Select(s => s.Region), out var missing);
             PaletteImage = PaletteStrip(fallback);
-            info += " · outside the sprites: palette 0";
+            info += page.TileArchive is null ? " · outside the sprites: palette 0" : " · outside the tiles: palette 0";
             if (missing > 0)
                 info += $" · {missing} sprites name a palette the CLUT does not have (left in palette 0)";
         }
@@ -149,8 +163,10 @@ public sealed partial class TexturePageViewerViewModel : ViewerViewModel
             pixels = TextureDecoder.Decode(image, palette);
             PaletteImage = PaletteStrip(palette);
         }
-        if (page.Clut is { } clut && clut.Palettes.Count > 0)
-            info += " · transparent = colour 0000";
+        if (palettes.Count > 0)
+            info += page.TileArchive is not null && image.Depth == 4 ? " · transparent = raw colour 001F" : " · transparent = index 0";
+        if (!string.IsNullOrEmpty(page.TileArchive))
+            info += $" · {page.TileArchive}";
         PageInfo = info;
         Image = new PixelImage(TextureImage.Width, image.Height, pixels);
     }
@@ -163,12 +179,26 @@ public sealed partial class TexturePageViewerViewModel : ViewerViewModel
         return new PixelImage(width, pixels.Length / width, pixels);
     }
 
-    private static string Describe(TexturePage page)
+    private static TexturePageItem Describe(TexturePage page)
     {
         var parts = new List<string> { $"{page.Depth} bpp" };
         parts.Add(page.Image is { } image ? $"{TextureImage.Width}x{image.Height}" : "no T");
         parts.Add(page.Clut is { } clut ? $"{clut.Palettes.Count} pal" : "no C");
         parts.Add(page.Bounds is { } bounds ? $"{bounds.Count} sprites" : "no B");
-        return string.Join(" · ", parts);
+        var sprites = page.Bounds?.Select((b, i) => DescribeSprite(i, new TextureRegion(b.X, b.Y, b.Width, b.Height, b.Palette),
+            b.Unused != 0 ? $"  byte5 0x{b.Unused:X2}" : "")).ToArray() ?? [];
+        return new TexturePageItem($"page {page.Key}", string.Join(" · ", parts), page.Image, page.Clut?.Palettes ?? [], sprites);
     }
+
+    private static TexturePageItem Describe(NamedMapTilePage entry)
+    {
+        var page = entry.Page;
+        var sprites = page.Records.Select((record, i) => DescribeSprite(i, record.Region with { Palette = page.Depth == 8 ? 0 : record.Palette },
+            record.U0 > record.U1 || record.V0 > record.V2 ? "  mirrored" : "")).ToArray();
+        return new TexturePageItem($"Page {entry.Name}", $"{page.Depth} bpp · {page.Palettes.Count} pal · {sprites.Length} tiles",
+            page.Image, page.Palettes, sprites, entry.Archive);
+    }
+
+    private static SpriteItem DescribeSprite(int index, TextureRegion region, string extra) =>
+        new(region, $"#{index,-3} x {region.X,3} y {region.Y,3}  {region.Width,3}x{region.Height,-3} pal {region.Palette}{extra}");
 }

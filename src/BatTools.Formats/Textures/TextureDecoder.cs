@@ -1,5 +1,8 @@
 namespace BatTools.Formats.Textures;
 
+/// <summary>A rectangle of an indexed texture page and the palette to use for it.</summary>
+public readonly record struct TextureRegion(int X, int Y, int Width, int Height, int Palette);
+
 /// <summary>Turns texture pages into 32-bit pixels (<c>0xAARRGGBB</c>, straight alpha) for display.</summary>
 public static class TextureDecoder
 {
@@ -63,13 +66,20 @@ public static class TextureDecoder
     /// </summary>
     public static uint[] DecodeSprites(
         TextureImage image, IReadOnlyList<uint[]> palettes, ReadOnlySpan<uint> basePalette,
-        IReadOnlyList<TextureBound> bounds, out int missingPalettes)
+        IReadOnlyList<TextureBound> bounds, out int missingPalettes) =>
+        DecodeRegions(image, palettes, basePalette,
+            bounds.Select(b => new TextureRegion(b.X, b.Y, b.Width, b.Height, b.Palette)), out missingPalettes);
+
+    /// <summary>Decodes a page and colours each region using its own palette.</summary>
+    public static uint[] DecodeRegions(
+        TextureImage image, IReadOnlyList<uint[]> palettes, ReadOnlySpan<uint> basePalette,
+        IEnumerable<TextureRegion> bounds, out int missingPalettes)
     {
         var pixels = Decode(image, basePalette);
         missingPalettes = 0;
         foreach (var b in bounds)
         {
-            if (b.Palette >= palettes.Count)
+            if ((uint)b.Palette >= palettes.Count)
             {
                 missingPalettes++;
                 continue;

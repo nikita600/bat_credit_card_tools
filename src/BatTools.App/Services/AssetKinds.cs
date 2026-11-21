@@ -29,6 +29,8 @@ public static class AssetKinds
     public static IReadOnlyList<AssetKind> All { get; } =
     [
         new("Textures", "Texture pages: FORM _GFX (B / T / C chunks)", (_, header) => TexturePageSet.IsTextureForm(header)),
+        new("City textures", "Map tile pages FORM 0000: MTP pixels, MCL palettes and MBX tile bounds (*_TPAGE.MCD)",
+            (_, header) => MapTilePage.IsTilePageForm(header)),
         new("Pictures", "LZNP pictures: loading screens, language banners, WARN / SOON",
             (_, header) => LoadPictures.IsPackedPicture(header)),
         new("Maps", "Batcomputer map pictures FORM ZOOM: 300 tiles of 32 x 32 pixels, 640 x 480",

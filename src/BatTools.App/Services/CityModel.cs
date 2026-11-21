@@ -114,9 +114,7 @@ public sealed class CityModel
         {
             // The exterior grids (E1 / E2 / E3, and the byte-identical copies in IU and INGAME) take their pieces from the six exterior
             // chunk files, wherever the district archive itself lies.
-            var exteriorDirectory = files.EnumeratePaths()
-                .Where(path => path.EndsWith("EA_CHUNK.MCD", StringComparison.OrdinalIgnoreCase))
-                .Select(path => path[..^"EA_CHUNK.MCD".Length]).FirstOrDefault();
+            var exteriorDirectory = ExteriorDirectory(files);
             var exterior = exteriorDirectory is null ? [] : ChunkGroups.ExteriorFiles.Select(n => exteriorDirectory + n).ToArray();
             if (exterior.Length == 0 || !exterior.All(files.Exists))
             {
@@ -131,28 +129,8 @@ public sealed class CityModel
                 exteriorModelArchive = day;
         }
 
-        // Tile pages: the district's own archive (anywhere on the disc: IU_TPAGE.MCD lies in another folder than IU.MCD), else day 1.
-        var tpageName = district + "_TPAGE.MCD";
-        var tpage = level is null ? null : exe?.AssetPath(level.TpageFile);
-        if (tpage is null || !files.Exists(tpage))
-            tpage = files.EnumeratePaths().FirstOrDefault(path => path.EndsWith(tpageName, StringComparison.OrdinalIgnoreCase) &&
-                                                                 (path.Length == tpageName.Length || path[path.Length - tpageName.Length - 1] == '/'));
-        var tpageNote = "";
-        if (tpage is null && fallbackTexturesDirectory is not null && files.Exists(fallbackTexturesDirectory + "E1_TPAGE.MCD"))
-        {
-            tpage = fallbackTexturesDirectory + "E1_TPAGE.MCD";
-            tpageNote = $" · no {tpageName}, textures of E1_TPAGE.MCD";
-        }
-        var pages = tpage is not null ? MapTextureLoader.LoadAllPages(files, tpage) : [];
-        if (fallbackTexturesDirectory is not null && tpage is not null && !tpage.EndsWith("/E1_TPAGE.MCD", StringComparison.Ordinal) &&
-            files.Exists(fallbackTexturesDirectory + "E1_TPAGE.MCD"))
-        {
-            // A small own archive (IU_TPAGE.MCD: 4 pages) cannot dress the whole exterior: the pages it lacks come from day 1 (a guess).
-            var ownPages = pages.Count;
-            foreach (var (name, page) in MapTextureLoader.LoadAllPages(files, fallbackTexturesDirectory + "E1_TPAGE.MCD"))
-                pages.TryAdd(name, page);
-            tpageNote = $" · {ownPages} pages of {tpageName}, the others from E1_TPAGE.MCD (a guess)";
-        }
+        var tilePages = ReadTexturePages(files, mcdPath, exe?.AssetPath(level?.TpageFile ?? LevelRecord.NoFile), fallbackTexturesDirectory);
+        var pages = tilePages.Pages.ToDictionary(p => p.Name, p => MapTextureLoader.DecodePage(p.Page), StringComparer.OrdinalIgnoreCase);
         var chunks = new ChunkArchives(files, chunkOf);
         var placements = new List<PlacedPiece>();
         var pieces = new Dictionary<int, CityPiece>();
@@ -178,9 +156,49 @@ public sealed class CityModel
         var description = $"{district}: {placements.Count} pieces on the grid ({pieces.Count} distinct), " +
                           $"{pages.Count} tile pages, atlas {atlas.Width} x {atlas.Height}" +
                           (missing > 0 ? $", {missing} cells name a piece that is not in the chunk archive" : "") +
-                          (pages.Count == 0 ? $" · no tile pages: flat shading" : tpageNote);
+                          (pages.Count == 0 ? $" · no tile pages: flat shading" : tilePages.Note);
         return new CityModel(chunks, pages, atlas, placements, pieces, spawns, exe, description);
     }
+
+    public static DistrictTilePages ReadTexturePages(IGameFiles files, string gridPath, ExeInfo? exe)
+    {
+        var slash = gridPath.LastIndexOf('/');
+        if (slash < 0)
+            return new DistrictTilePages([], "");
+        var archive = gridPath[..slash];
+        if (!archive.EndsWith(".MCD", StringComparison.OrdinalIgnoreCase))
+            return new DistrictTilePages([], "");
+        var level = FindLevel(files, exe, archive);
+        var exterior = level is null && !files.Exists(archive[..^4] + "_CHUNK.MCD") ? ExteriorDirectory(files) : null;
+        return ReadTexturePages(files, archive, exe?.AssetPath(level?.TpageFile ?? LevelRecord.NoFile), exterior);
+    }
+
+    private static DistrictTilePages ReadTexturePages(IGameFiles files, string districtArchive, string? preferred, string? exteriorDirectory)
+    {
+        var name = Path.GetFileNameWithoutExtension(districtArchive) + "_TPAGE.MCD";
+        var primary = preferred is not null && files.Exists(preferred) ? preferred :
+            files.EnumeratePaths().FirstOrDefault(p => Path.GetFileName(p).Equals(name, StringComparison.OrdinalIgnoreCase));
+        var fallback = exteriorDirectory is null ? null : exteriorDirectory + "E1_TPAGE.MCD";
+        var pages = new Dictionary<string, NamedMapTilePage>(StringComparer.OrdinalIgnoreCase);
+        if (primary is not null)
+            foreach (var page in MapTextureLoader.ReadAllPages(files, primary))
+                pages.TryAdd(page.Name, page);
+        var note = "";
+        if (fallback is not null && !string.Equals(primary, fallback, StringComparison.OrdinalIgnoreCase) && files.Exists(fallback))
+        {
+            var primaryCount = pages.Count;
+            foreach (var page in MapTextureLoader.ReadAllPages(files, fallback))
+                pages.TryAdd(page.Name, page);
+            if (pages.Count > primaryCount)
+                note = primaryCount == 0 ? $" ? using {Path.GetFileName(fallback)}"
+                    : $" ? {primaryCount} district pages, {pages.Count - primaryCount} from {Path.GetFileName(fallback)}";
+        }
+        return new DistrictTilePages(pages.Values.OrderBy(page => page.Name, StringComparer.OrdinalIgnoreCase).ToArray(), note);
+    }
+
+    private static string? ExteriorDirectory(IGameFiles files) => files.EnumeratePaths()
+        .Where(path => path.EndsWith("EA_CHUNK.MCD", StringComparison.OrdinalIgnoreCase))
+        .Select(path => path[..^"EA_CHUNK.MCD".Length]).FirstOrDefault();
 
     private static LevelRecord? FindLevel(IGameFiles files, ExeInfo? exe, string archive)
     {

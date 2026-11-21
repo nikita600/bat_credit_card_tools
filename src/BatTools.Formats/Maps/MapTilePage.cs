@@ -27,6 +27,9 @@ public sealed class MapUvRecord(byte[] raw)
 
     /// <summary>Palette number of a 4-bit page (halfword at +2); 0 in every record of an 8-bit page.</summary>
     public int Palette => BinaryPrimitives.ReadUInt16LittleEndian(Raw.AsSpan(2));
+
+    /// <summary>The record's inclusive rectangle on the source page, regardless of mirror direction.</summary>
+    public TextureRegion Region => new(Math.Min(U0, U1), Math.Min(V0, V2), Math.Abs(U1 - U0) + 1, Math.Abs(V2 - V0) + 1, Palette);
 }
 
 /// <summary>

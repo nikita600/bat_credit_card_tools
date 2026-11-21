@@ -3,6 +3,7 @@ using System.Text;
 using BatTools.Formats.Containers;
 using BatTools.Formats.Maps;
 using BatTools.Formats.Models;
+using BatTools.Formats.Textures;
 using Xunit;
 
 namespace BatTools.Formats.Tests;
@@ -187,6 +188,26 @@ public class MapGeometryTests
         Assert.Equal(4, page.Depth);
         Assert.Equal(39, page.Palettes.Count);
         Assert.Equal(38, page.Records[0].Palette);
+    }
+
+    [Fact]
+    public void DisplaysTheFullInclusiveRegionOfAMirroredTileWithItsPalette()
+    {
+        var image = new byte[128 * 4];
+        Array.Fill(image, (byte)0x11);
+        var clut = Palettes(4, 2, 0);
+        BinaryPrimitives.WriteUInt16LittleEndian(clut.AsSpan(4 + 32 + 2), 0x001F);
+        var page = MapTilePage.Read(Form("0000", ("MTP4", image), ("MCL4", clut), ("MBX4", Records((255, 3, 0, 1, 1)))));
+        var region = Assert.Single(page.Records).Region;
+        var palettes = page.Palettes.Select(p => MapTilePage.PaletteToArgb(page.Depth, p)).ToArray();
+
+        var pixels = TextureDecoder.DecodeRegions(page.Image, palettes, palettes[0], [region], out var missing);
+
+        Assert.Equal(new TextureRegion(0, 1, 256, 3, 1), region);
+        Assert.Equal(0, missing);
+        Assert.Equal(palettes[0][1], pixels[255]);
+        Assert.Equal(0u, pixels[256]);
+        Assert.Equal(0u, pixels[^1]);
     }
 
     [Fact]

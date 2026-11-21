@@ -79,7 +79,7 @@
                 </DataTemplate>
               </ListBox.ItemTemplate>
             </ListBox>
-            <TextBlock Grid.Row="1" Text="Sprites (B records)" Opacity="0.7" Margin="12,8,12,4" />
+            <TextBlock Grid.Row="1" Text="{Binding SpriteHeading}" Opacity="0.7" Margin="12,8,12,4" />
             <ListBox Grid.Row="2" ItemsSource="{Binding Sprites}" SelectedItem="{Binding SelectedSprite}" Classes="hex" />
           </Grid>
 
@@ -87,17 +87,17 @@
                         Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
 
           <DockPanel Grid.Column="2">
-            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="12,8">
-              <ComboBox ItemsSource="{Binding PaletteChoices}" SelectedItem="{Binding SelectedPalette}" MinWidth="200" />
-              <ComboBox ItemsSource="{Binding Zooms}" SelectedItem="{Binding Zoom}" MinWidth="70">
+            <WrapPanel DockPanel.Dock="Top" Margin="12,8">
+              <ComboBox ItemsSource="{Binding PaletteChoices}" SelectedItem="{Binding SelectedPalette}" MinWidth="200" Margin="0,0,12,0" />
+              <ComboBox ItemsSource="{Binding Zooms}" SelectedItem="{Binding Zoom}" MinWidth="70" Margin="0,0,12,0">
                 <ComboBox.ItemTemplate>
                   <DataTemplate x:DataType="x:Int32">
                     <TextBlock Text="{Binding StringFormat='{}{0}x'}" />
                   </DataTemplate>
                 </ComboBox.ItemTemplate>
               </ComboBox>
-              <CheckBox Content="Show sprite bounds" IsChecked="{Binding ShowBounds}" />
-            </StackPanel>
+              <CheckBox Content="{Binding BoundsHeading}" IsChecked="{Binding ShowBounds}" />
+            </WrapPanel>
             <TextBlock DockPanel.Dock="Top" Text="{Binding PageInfo}" Opacity="0.7" Margin="12,0,12,6" TextWrapping="Wrap" />
             <v:PixelImageView DockPanel.Dock="Bottom" Image="{Binding PaletteImage}" Zoom="12" ShowRects="False"
                               HorizontalAlignment="Left" Margin="12,6,12,10" />
@@ -199,6 +199,9 @@
           </TabItem>
           <TabItem Header="3D city">
             <ContentControl Content="{Binding City}" />
+          </TabItem>
+          <TabItem Header="Textures">
+            <ContentControl Content="{Binding Textures}" />
           </TabItem>
         </TabControl>
       </DockPanel>

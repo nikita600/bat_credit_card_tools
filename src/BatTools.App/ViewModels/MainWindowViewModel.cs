@@ -223,6 +223,20 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                 return new MessageViewerViewModel(node.Path, $"Cannot read the texture form: {exception.Message}");
             }
         }
+        if (node.Kind is NodeKind.File or NodeKind.McdSubFile or NodeKind.IffForm && MapTilePage.IsTilePageForm(bytes.Span))
+        {
+            try
+            {
+                var path = node.Kind == NodeKind.IffForm ? node.Path[..node.Path.LastIndexOf('/')] : node.Path;
+                var slash = path.LastIndexOf('/');
+                var page = new NamedMapTilePage(slash < 0 ? "" : path[..slash], path[(slash + 1)..], MapTilePage.Read(bytes.Span));
+                return new TexturePageViewerViewModel(node.Path, new DistrictTilePages([page], ""));
+            }
+            catch (InvalidDataException ex)
+            {
+                return new MessageViewerViewModel(node.Path, $"Cannot read the map tile page: {ex.Message}");
+            }
+        }
         if (node.Kind is NodeKind.File or NodeKind.McdSubFile && LoadPictures.IsPackedPicture(bytes.Span))
         {
             try
@@ -348,7 +362,16 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                     var exe = (_exeData ??= ReadExeData(files)).Exe;
                     var model = CityModel.Open(files, node.Path, grid, exe, out var reason);
                     return (model, reason);
-                }, ViewOptions));
+                }, ViewOptions), () =>
+                {
+                    if (files is null)
+                        return new MessageViewerViewModel(node.Path, "No disc image is open.");
+                    var exe = (_exeData ??= ReadExeData(files)).Exe;
+                    var pages = CityModel.ReadTexturePages(files, node.Path, exe);
+                    return pages.Pages.Count == 0
+                        ? new MessageViewerViewModel(node.Path, "No tile pages were found for this district.")
+                        : new TexturePageViewerViewModel(node.Path, pages);
+                });
             }
             catch (InvalidDataException exception)
             {

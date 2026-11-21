@@ -5,7 +5,7 @@ namespace BatTools.App.ViewModels;
 
 /// <summary>
 /// Viewer for the world grid <c>CMAP</c>: the 128 x 128 cells as an image, coloured by a chosen field of the cell word, and (second
-/// tab, created when first opened) the whole district in 3D.
+/// tab, created when first opened) the whole district in 3D, with a separate tab for the district's tile pages.
 /// </summary>
 public sealed partial class WorldGridViewerViewModel : ViewerViewModel, IDisposable
 {
@@ -14,12 +14,16 @@ public sealed partial class WorldGridViewerViewModel : ViewerViewModel, IDisposa
     private readonly WorldGrid _grid;
 
     private readonly Func<CityViewerViewModel> _cityFactory;
+    private readonly Func<ViewerViewModel> _loadTextures;
+    private bool _disposed;
 
     /// <param name="cityFactory">Creates the 3D city viewer; called when the tab is opened for the first time.</param>
-    public WorldGridViewerViewModel(TreeNodeViewModel node, WorldGrid grid, Func<CityViewerViewModel> cityFactory)
+    public WorldGridViewerViewModel(TreeNodeViewModel node, WorldGrid grid, Func<CityViewerViewModel> cityFactory,
+        Func<ViewerViewModel> loadTextures)
     {
         _grid = grid;
         _cityFactory = cityFactory;
+        _loadTextures = loadTextures;
         Title = node.Path;
         var pieces = Enumerable.Range(0, WorldGrid.CellCount).Where(grid.HasPiece).ToList();
         var distinct = pieces.Select(i => WorldGrid.TileId(grid.Words[i])).Distinct().Count();
@@ -39,15 +43,40 @@ public sealed partial class WorldGridViewerViewModel : ViewerViewModel, IDisposa
     private CityViewerViewModel? _city;
 
     [ObservableProperty]
+    private ViewerViewModel? _textures;
+
+    [ObservableProperty]
     private int _selectedTab;
 
     partial void OnSelectedTabChanged(int value)
     {
         if (value == 1)
             City ??= _cityFactory();
+        if (value == 2 && Textures is null)
+            _ = LoadTexturesAsync();
     }
 
-    public void Dispose() => City?.Dispose();
+    private async Task LoadTexturesAsync()
+    {
+        Textures = new MessageViewerViewModel(Title, "Reading the district tile pages…");
+        ViewerViewModel result;
+        try
+        {
+            result = await Task.Run(_loadTextures);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or ObjectDisposedException)
+        {
+            result = new MessageViewerViewModel(Title, $"Cannot read the district textures: {ex.Message}");
+        }
+        if (!_disposed)
+            Textures = result;
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        City?.Dispose();
+    }
 
     [ObservableProperty]
     private string _mode = Modes[0];

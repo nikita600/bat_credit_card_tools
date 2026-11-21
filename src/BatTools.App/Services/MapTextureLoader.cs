@@ -30,6 +30,10 @@ public sealed record MapTextureSet(
 /// <summary>The decoded sprites of one tile page and its bit depth (4 or 8): a texture key fits only a page of the depth it names.</summary>
 public sealed record TilePageSprites(int Depth, IReadOnlyList<SpriteTexture?> Sprites);
 
+public sealed record NamedMapTilePage(string Archive, string Name, MapTilePage Page);
+
+public sealed record DistrictTilePages(IReadOnlyList<NamedMapTilePage> Pages, string Note);
+
 /// <summary>
 /// Finds and decodes the textures of a map piece (<c>MAP0</c>). The six texture keys of the header name tile pages (sub files
 /// <c>00xx</c>) of a <c>*_TPAGE.MCD</c>. The interiors have their own archive (<c>IB_CHUNK.MCD</c> -&gt; <c>IB_TPAGE.MCD</c>); the exterior chunk
@@ -82,14 +86,13 @@ public static class MapTextureLoader
     }
 
     /// <summary>
-    /// Every tile page of a <c>*_TPAGE.MCD</c>, decoded once, by sub file name: the sprite table of a texture key is the table of the
-    /// page it names, so all pieces of a city share the same <see cref="SpriteTexture"/> objects (and one atlas).
+    /// Every readable tile page of a <c>*_TPAGE.MCD</c>, with its original indexed image and palette records.
     /// </summary>
-    public static Dictionary<string, TilePageSprites> LoadAllPages(IGameFiles files, string archive)
+    public static IReadOnlyList<NamedMapTilePage> ReadAllPages(IGameFiles files, string archive)
     {
         var entries = McdArchive.ReadDirectory(files.ReadRange(archive, 0, McdArchive.SlotCount * McdArchive.EntrySize).Span).ToArray();
         var length = files.GetLength(archive);
-        var result = new Dictionary<string, TilePageSprites>();
+        var result = new List<NamedMapTilePage>();
         foreach (var entry in entries)
         {
             if (entry.Offset + entry.Length > length || entry.Length < 16 ||
@@ -98,8 +101,7 @@ public static class MapTextureLoader
             try
             {
                 var page = MapTilePage.Read(files.ReadRange(archive, entry.Offset, checked((int)entry.Length)).Span);
-                var missing = 0;
-                result[entry.Name] = new TilePageSprites(page.Depth, Decode(page, ref missing, [], 0));
+                result.Add(new NamedMapTilePage(archive, entry.Name, page));
             }
             catch (InvalidDataException)
             {
@@ -108,6 +110,8 @@ public static class MapTextureLoader
         }
         return result;
     }
+
+    public static TilePageSprites DecodePage(MapTilePage page) => new(page.Depth, Decode(page, [], 0));
 
     private static MapTextureSource LoadArchive(IGameFiles files, string archive, MapPiece piece)
     {
@@ -161,7 +165,7 @@ public static class MapTextureLoader
                 notes.Add($"key {k}: tile page {name} is {page.Depth}-bit, the key says {(keys[k].Is4Bit ? 4 : 8)}-bit");
                 continue;
             }
-            pages[k] = Decode(page, ref missing, notes, k);
+            pages[k] = Decode(page, notes, k);
         }
 
         var found = keys.Count(x => x.IsUsed) - missing;
@@ -172,7 +176,7 @@ public static class MapTextureLoader
     }
 
     /// <summary>One uv table: every record is a box of the page seen through its palette (8-bit: palette 0, 4-bit: the palette the record names).</summary>
-    private static List<SpriteTexture?> Decode(MapTilePage page, ref int missing, List<string> notes, int key)
+    private static List<SpriteTexture?> Decode(MapTilePage page, List<string> notes, int key)
     {
         var palettes = new Dictionary<int, uint[]>();
         uint[]? Palette(int number)
@@ -207,7 +211,8 @@ public static class MapTextureLoader
     {
         var image = page.Image;
         int dx = record.U1 >= record.U0 ? 1 : -1, dy = record.V2 >= record.V0 ? 1 : -1;
-        int width = Math.Abs(record.U1 - record.U0) + 1, height = Math.Abs(record.V2 - record.V0) + 1;
+        var region = record.Region;
+        int width = region.Width, height = region.Height;
         var pixels = new uint[width * height];
         for (var y = 0; y < height; y++)
         for (var x = 0; x < width; x++)
