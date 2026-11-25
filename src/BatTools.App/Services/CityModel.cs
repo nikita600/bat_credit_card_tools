@@ -288,6 +288,7 @@ public sealed class CityModel
         var result = new Dictionary<int, CitySpawn[]>();
         var textures = new Lazy<IReadOnlyList<TextureFormEntry>>(() => ModelTextureLoader.ScanDisc(files));
         var models = new MapSpawnModelLoader.DistrictSpawnLibrary(files, district, sharedInteriorChunk, exe, () => textures.Value);
+        var pickupNames = PickupDescription.LoadNames(files, exe);
         foreach (var tileId in tileIds)
         {
             if (chunks.Read(tileId) is not { } piece || piece.Enemies + piece.Pickups == 0)
@@ -297,7 +298,7 @@ public sealed class CityModel
             foreach (var pickup in piece.PickupTable)
                 if (piece.SpawnPosition(pickup) is { } position)
                 {
-                    var (name, effect) = PickupDescription.Describe(pickup);
+                    var (name, effect) = PickupDescription.Describe(pickup, pickupNames);
                     spawns.Add(new CitySpawn(CitySpawnDisplay.Pickups, new ModelMarker(position, 0xFF4BE0B6),
                         models.Place(piece, pickup, position, source),
                         $"{name} ? #{pickup.Index} ? 0x{pickup.Kind:X2}\n{effect} ? {PickupDescription.SpawnStatus(pickup)}"));

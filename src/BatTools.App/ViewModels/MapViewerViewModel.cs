@@ -4,6 +4,7 @@ using Avalonia;
 using BatTools.App.Services;
 using BatTools.Formats.Maps;
 using BatTools.Formats.Models;
+using BatTools.Formats.Text;
 using BatTools.Rendering;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -31,13 +32,13 @@ public sealed partial class MapViewerViewModel : ViewerViewModel, IDisposable
     private readonly FrameRenderer _frames;
 
     public MapViewerViewModel(TreeNodeViewModel node, MapPiece map, int fileSize, ViewOptions options, MapTextureSet? textures = null,
-        IReadOnlyDictionary<string, MapSpawnModels>? spawnModels = null)
+        IReadOnlyDictionary<string, MapSpawnModels>? spawnModels = null, LocalisedText? pickupNames = null)
     {
         _frames = new FrameRenderer(ImageWidth, ImageHeight, image => Image3D = image);
         Options = options;
         Options.PropertyChanged += OnOptionsChanged;
         _map = map;
-        Spawns = ReadSpawns(map);
+        Spawns = ReadSpawns(map, pickupNames);
         _textures = textures;
         _spawnModels = spawnModels;
         _primitives = map.ResolvedPrimitives(textures?.HandlerFlags);
@@ -261,7 +262,7 @@ public sealed partial class MapViewerViewModel : ViewerViewModel, IDisposable
     partial void OnShowPickupsChanged(bool value) => Render3D();
     partial void OnShowSpawnModelsChanged(bool value) => Render3D();
 
-    private static IReadOnlyList<SpawnItem> ReadSpawns(MapPiece map)
+    private static IReadOnlyList<SpawnItem> ReadSpawns(MapPiece map, LocalisedText? pickupNames)
     {
         var spawns = new List<SpawnItem>(map.Enemies + map.Pickups);
         foreach (var enemy in map.EnemyTable)
@@ -269,7 +270,7 @@ public sealed partial class MapViewerViewModel : ViewerViewModel, IDisposable
                 $"Model {enemy.Model} · {(enemy.Enabled ? "Enabled" : "Inactive by default")}", map.SpawnPosition(enemy)));
         foreach (var pickup in map.PickupTable)
         {
-            var (name, effect) = PickupDescription.Describe(pickup);
+            var (name, effect) = PickupDescription.Describe(pickup, pickupNames);
             spawns.Add(new SpawnItem(spawns.Count, false, $"Pickup #{pickup.Index} ? {name}",
                 $"{effect} ? {PickupDescription.SpawnStatus(pickup)} ? Kind 0x{pickup.Kind:X2} ? Model {pickup.Model} ? Amount {pickup.Amount}",
                 map.SpawnPosition(pickup)));

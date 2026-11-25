@@ -389,7 +389,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             try
             {
                 return new MapViewerViewModel(node, map?.Piece ?? MapPiece.Read(bytes.Span), bytes.Length,
-                    ViewOptions, map?.Textures, map?.SpawnModels);
+                    ViewOptions, map?.Textures, map?.SpawnModels, map?.PickupNames);
             }
             catch (InvalidDataException exception)
             {
@@ -511,7 +511,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    private sealed record MapViewerAssets(MapPiece Piece, MapTextureSet? Textures, IReadOnlyDictionary<string, MapSpawnModels>? SpawnModels);
+    private sealed record MapViewerAssets(MapPiece Piece, MapTextureSet? Textures,
+        IReadOnlyDictionary<string, MapSpawnModels>? SpawnModels, LocalisedText? PickupNames);
 
     /// <summary>Reads the map and its optional assets on the worker thread.</summary>
     private MapViewerAssets? LoadMapAssets(IGameFiles files, TreeNodeViewModel node, ReadOnlyMemory<byte> bytes)
@@ -546,7 +547,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         catch (Exception ex) when (ex is InvalidDataException or IOException)
         {
         }
-        return new MapViewerAssets(piece, textures, models);
+        var pickupNames = piece.Pickups > 0 ? PickupDescription.LoadNames(files, exe) : null;
+        return new MapViewerAssets(piece, textures, models, pickupNames);
     }
 
     /// <summary>
