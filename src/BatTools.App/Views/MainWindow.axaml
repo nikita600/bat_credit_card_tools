@@ -235,6 +235,7 @@
               <CheckBox Content="Models" IsChecked="{Binding ShowSpawnModels}" Margin="0,0,12,0"
                         ToolTip.Tip="Turn off to show all visible spawns as coloured dots in the 3D view." />
               <CheckBox Content="Game fog" IsChecked="{Binding ShowGameFog}" IsVisible="{Binding HasGameFog}" />
+              <CheckBox Content="Sky sprites" IsChecked="{Binding ShowSkySprites}" IsVisible="{Binding HasSkySprites}" />
             </WrapPanel>
             <Grid ColumnDefinitions="110,*,60" IsVisible="{Binding IsReady}">
               <TextBlock Text="Draw radius" VerticalAlignment="Center" />

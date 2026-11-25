@@ -97,6 +97,20 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
 
     public bool HasGameFog => _model?.FogRange.Y > 0;
 
+    [ObservableProperty]
+    private bool _showSkySprites;
+
+    public bool HasSkySprites => _model?.Sky.Count > 0;
+
+    partial void OnShowSkySpritesChanged(bool value)
+    {
+        if (Scene is not { } scene)
+            return;
+
+        scene.ShowSkySprites = value;
+        SceneStamp++;
+    }
+
     partial void OnShowGameFogChanged(bool value)
     {
         if (Scene is not { } scene || _model is not { } model)
@@ -294,9 +308,11 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
         {
             Atlas = model.Atlas, Settings = _settings, Generation = _generation,
             Sky = model.Sky,
+            ShowSkySprites = ShowSkySprites,
             FogRange = ShowGameFog ? model.FogRange : Vector2.Zero,
         };
         OnPropertyChanged(nameof(HasGameFog));
+        OnPropertyChanged(nameof(HasSkySprites));
         _lastCell = null;
     }
 

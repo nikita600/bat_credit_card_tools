@@ -363,7 +363,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         var gl = _gl;
         BeginFrame(framebuffer, pixelWidth, pixelHeight);
         UploadAtlas(city.Atlas);
-        if (camera.Perspective && city.Sky.Count >= 16 && city.Atlas is { } atlas)
+        if (city.ShowSkySprites && camera.Perspective && city.Sky.Count >= 16 && city.Atlas is { } atlas)
             RenderSky(city.Sky, atlas, camera.ViewDirection);
         if (city.Generation != _cityGeneration)
         {

@@ -33,6 +33,8 @@ public sealed class CityScene
 
     public IReadOnlyList<SpriteTexture?> Sky { get; init; } = [];
 
+    public bool ShowSkySprites { get; set; }
+
     public Vector2 FogRange { get; set; }
 
     public SpriteAtlas? Atlas { get; init; }
