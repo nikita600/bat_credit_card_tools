@@ -173,6 +173,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
     private readonly bool _es;
     private readonly Program _fill, _edge, _colour, _sky;
     private readonly uint _skyVao;
+    private uint[] _visibilityQueries = [];
     private readonly Mesh _fillMesh, _edgeMesh, _boneMesh, _jointMesh;
     private readonly uint _dummyTexture;
     private uint _atlasTexture;
@@ -362,8 +363,12 @@ public sealed unsafe class ModelGlRenderer : IDisposable
     /// once per instance with the instance offset as a uniform. Meshes are uploaded on first use (a few per frame) and dropped when
     /// they are no longer among the instances and many others are resident.
     /// </summary>
-    public void RenderCity(CityScene city, in CameraMatrices camera, int framebuffer, int pixelWidth, int pixelHeight)
+    public void RenderCity(CityScene city, in CameraMatrices camera, int framebuffer, int pixelWidth, int pixelHeight,
+        ReadOnlySpan<Vector3> visibilityPoints = default, Span<bool> visibility = default)
     {
+        if (visibilityPoints.Length != visibility.Length)
+            throw new ArgumentException("Each visibility point needs a result slot.", nameof(visibility));
+        visibility.Clear();
         if (_disposed || pixelWidth <= 0 || pixelHeight <= 0)
             return;
         var gl = _gl;
@@ -432,14 +437,28 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         }
         var offsetLocation = _fill.Uniform("uOffset");
         var tintLocation = _fill.Uniform("uMapTint");
-        foreach (var (gpu, at, tint) in ready)
+        var testVisibility = !CityUploadsPending && visibilityPoints.Length > 0;
+        DrawFills(includeSpawns: !testVisibility);
+        if (testVisibility)
         {
-            if (gpu.FillCount == 0)
-                continue;
-            gl.Uniform3(offsetLocation, at.X, at.Y, at.Z);
-            gl.Uniform3(tintLocation, tint.X, tint.Y, tint.Z);
-            gl.BindVertexArray(gpu.Fill.Vao);
-            gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)gpu.FillCount);
+            TestCityDepth(camera, visibilityPoints, visibility);
+            gl.UseProgram(_fill.Id);
+            DrawFills(includeSpawns: true, spawnsOnly: true);
+        }
+
+        void DrawFills(bool includeSpawns, bool spawnsOnly = false)
+        {
+            foreach (var (gpu, at, tint) in ready)
+            {
+                var first = spawnsOnly ? gpu.MainFillCount : 0;
+                var end = includeSpawns ? gpu.FillCount : gpu.MainFillCount;
+                if (end == first)
+                    continue;
+                gl.Uniform3(offsetLocation, at.X, at.Y, at.Z);
+                gl.Uniform3(tintLocation, tint.X, tint.Y, tint.Z);
+                gl.BindVertexArray(gpu.Fill.Vao);
+                gl.DrawArrays(PrimitiveType.Triangles, first, (uint)(end - first));
+            }
         }
         if (offset)
             gl.Disable(EnableCap.PolygonOffsetFill);
@@ -492,6 +511,45 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         gl.BindVertexArray(0);
         gl.UseProgram(0);
         CheckError();
+    }
+
+    private void TestCityDepth(in CameraMatrices camera, ReadOnlySpan<Vector3> points, Span<bool> visibility)
+    {
+        var gl = _gl;
+        var previous = _visibilityQueries.Length;
+        if (previous < points.Length)
+        {
+            Array.Resize(ref _visibilityQueries, points.Length);
+            for (var i = previous; i < points.Length; i++)
+                _visibilityQueries[i] = gl.GenQuery();
+        }
+
+        // Only terrain has written depth so far. The spawn's own mesh cannot hide its label.
+        gl.DepthFunc(DepthFunction.Lequal);
+        gl.DepthMask(false);
+        gl.ColorMask(false, false, false, false);
+        gl.UseProgram(_colour.Id);
+        gl.UniformMatrix4(_colour.Uniform("uClip"), false, camera.Clip);
+        gl.Uniform1(_colour.Uniform("uPointSize"), 1f);
+        gl.BindVertexArray(_skyVao); // No enabled attributes: aPos defaults to zero.
+        var offsetLocation = _colour.Uniform("uOffset");
+        for (var i = 0; i < points.Length; i++)
+        {
+            var at = points[i] - camera.Origin;
+            gl.Uniform3(offsetLocation, at.X, at.Y, at.Z);
+            gl.BeginQuery(QueryTarget.AnySamplesPassed, _visibilityQueries[i]);
+            gl.DrawArrays(PrimitiveType.Points, 0, 1);
+            gl.EndQuery(QueryTarget.AnySamplesPassed);
+        }
+
+        gl.ColorMask(true, true, true, true);
+        gl.DepthMask(true);
+        gl.DepthFunc(DepthFunction.Less);
+        for (var i = 0; i < points.Length; i++)
+        {
+            gl.GetQueryObject(_visibilityQueries[i], QueryObjectParameterName.Result, out uint passed);
+            visibility[i] = passed != 0;
+        }
     }
 
     private void DropUnused(IReadOnlyList<CityInstance> instances)
@@ -556,6 +614,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         public required Mesh Fill { get; init; }
         public required Mesh Edge { get; init; }
         public int FillCount { get; init; }
+        public int MainFillCount { get; init; }
         public int EdgeCount { get; init; }
         public Mesh? Markers { get; init; }
         public int MarkerCount { get; init; }
@@ -574,7 +633,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
             }
             return new GpuPiece
             {
-                Fill = fill, Edge = edge, FillCount = mesh.FillCount, EdgeCount = mesh.EdgeCount,
+                Fill = fill, Edge = edge, FillCount = mesh.FillCount, MainFillCount = mesh.MainFillCount, EdgeCount = mesh.EdgeCount,
                 Markers = markers, MarkerCount = mesh.MarkerCount,
             };
         }
@@ -663,6 +722,8 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         _colour.Dispose(_gl);
         _sky.Dispose(_gl);
         _gl.DeleteVertexArray(_skyVao);
+        foreach (var query in _visibilityQueries)
+            _gl.DeleteQuery(query);
         _fillMesh.Dispose(_gl);
         _edgeMesh.Dispose(_gl);
         _boneMesh.Dispose(_gl);

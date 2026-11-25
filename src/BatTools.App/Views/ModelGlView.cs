@@ -1,3 +1,4 @@
+using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
@@ -31,6 +32,9 @@ public sealed class ModelGlView : OpenGlControlBase
     /// <summary>Changes whenever the city's instance list or meshes changed (the city object stays the same).</summary>
     public static readonly StyledProperty<int> CityStampProperty =
         AvaloniaProperty.Register<ModelGlView, int>(nameof(CityStamp));
+
+    public static readonly StyledProperty<bool> ShowSpawnLabelsProperty =
+        AvaloniaProperty.Register<ModelGlView, bool>(nameof(ShowSpawnLabels));
 
     public static readonly StyledProperty<double> YawProperty =
         AvaloniaProperty.Register<ModelGlView, double>(nameof(Yaw), defaultBindingMode: BindingMode.TwoWay);
@@ -70,6 +74,9 @@ public sealed class ModelGlView : OpenGlControlBase
     public int SceneStamp { get => GetValue(SceneStampProperty); set => SetValue(SceneStampProperty, value); }
     public CityScene? City { get => GetValue(CityProperty); set => SetValue(CityProperty, value); }
     public int CityStamp { get => GetValue(CityStampProperty); set => SetValue(CityStampProperty, value); }
+    public bool ShowSpawnLabels { get => GetValue(ShowSpawnLabelsProperty); set => SetValue(ShowSpawnLabelsProperty, value); }
+    internal IReadOnlyList<(Vector3 Projected, string Caption)> VisibleSpawnLabels { get; private set; } = [];
+    internal event Action? SpawnLabelsChanged;
     public bool FlyMode { get => GetValue(FlyModeProperty); set => SetValue(FlyModeProperty, value); }
     public FlyCamera? Fly { get => GetValue(FlyProperty); set => SetValue(FlyProperty, value); }
     public int CameraStamp { get => GetValue(CameraStampProperty); set => SetValue(CameraStampProperty, value); }
@@ -127,11 +134,8 @@ public sealed class ModelGlView : OpenGlControlBase
         {
             if (city is not null)
             {
-                var matrices = FlyMode && Fly is { } cityFly
-                    ? cityFly.ToMatrices((float)Bounds.Width, (float)Bounds.Height, cameraRelative: true)
-                    : new ModelCamera(new ModelViewSettings((float)Yaw, (float)Pitch, (float)ViewZoom, PanX: (float)PanX, PanY: (float)PanY),
-                        city.FitMin, city.FitMax, city.DepthRadius, (float)Bounds.Width, (float)Bounds.Height).ToMatrices();
-                _renderer.RenderCity(city, matrices, fb, width, height);
+                var matrices = CityCamera(city);
+                RenderCity(city, matrices, fb, width, height);
                 if (_renderer.CityUploadsPending)
                     RequestNextFrameRendering(); // more meshes wait for the GPU: draw again to take the next few
                 if (_renderer.LastError is { } cityError)
@@ -161,6 +165,40 @@ public sealed class ModelGlView : OpenGlControlBase
         }
     }
 
+    private void RenderCity(CityScene city, CameraMatrices camera, int framebuffer, int width, int height)
+    {
+        if (_renderer is not { } renderer)
+            return;
+
+        if (!ShowSpawnLabels || DataContext is not ViewModels.CityViewerViewModel model)
+        {
+            renderer.RenderCity(city, camera, framebuffer, width, height);
+            return;
+        }
+
+        var candidates = model.SpawnLabels()
+            .Select(label => (Label: label, Visible: camera.TryProjectLabel(label.Position, label.Position, out var projected), Projected: projected))
+            .Where(label => label.Visible)
+            .OrderBy(label => label.Projected.Z)
+            .Take(96)
+            .ToArray();
+        var positions = candidates.Select(candidate => candidate.Label.Position).ToArray();
+        Span<bool> visible = stackalloc bool[candidates.Length];
+        renderer.RenderCity(city, camera, framebuffer, width, height, positions, visible);
+        var labels = new List<(Vector3, string)>();
+        for (var i = 0; i < visible.Length; i++)
+            if (visible[i])
+                labels.Add((candidates[i].Projected, candidates[i].Label.Caption));
+
+        VisibleSpawnLabels = labels;
+        SpawnLabelsChanged?.Invoke();
+    }
+
+    private CameraMatrices CityCamera(CityScene city) => FlyMode && Fly is { } fly
+        ? fly.ToMatrices((float)Bounds.Width, (float)Bounds.Height, cameraRelative: true)
+        : new ModelCamera(new ModelViewSettings((float)Yaw, (float)Pitch, (float)ViewZoom, PanX: (float)PanX, PanY: (float)PanY),
+            city.FitMin, city.FitMax, city.DepthRadius, (float)Bounds.Width, (float)Bounds.Height).ToMatrices();
+
     private static readonly ModelScene EmptyScene = new ModelSceneBuilder().Build([], [], new ModelViewSettings());
 
     private void Fail(string reason)
@@ -178,7 +216,14 @@ public sealed class ModelGlView : OpenGlControlBase
             change.Property == PitchProperty || change.Property == ViewZoomProperty || change.Property == PanXProperty ||
             change.Property == PanYProperty || change.Property == BoundsProperty || change.Property == FlyModeProperty ||
             change.Property == FlyProperty || change.Property == CameraStampProperty || change.Property == CityProperty ||
-            change.Property == CityStampProperty)
+            change.Property == CityStampProperty || change.Property == ShowSpawnLabelsProperty)
+        {
+            if (VisibleSpawnLabels.Count > 0)
+            {
+                VisibleSpawnLabels = [];
+                SpawnLabelsChanged?.Invoke();
+            }
             RequestNextFrameRendering();
+        }
     }
 }

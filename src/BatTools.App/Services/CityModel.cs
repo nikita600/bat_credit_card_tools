@@ -20,7 +20,27 @@ public enum CitySpawnDisplay
 }
 
 /// <summary>A spawn in the local coordinates of its map piece.</summary>
-public readonly record struct CitySpawn(CitySpawnDisplay Kind, ModelMarker Marker, ModelPart? Model);
+public readonly record struct CitySpawn(CitySpawnDisplay Kind, ModelMarker Marker, ModelPart? Model, string Caption)
+{
+    public Vector3 LabelPosition { get; } = FindLabelPosition(Marker, Model);
+
+    private static Vector3 FindLabelPosition(ModelMarker marker, ModelPart? model)
+    {
+        var position = marker.Position;
+        if (model is not { Vertices.Count: > 0 })
+            return new Vector3(position.X, position.Y + 16, position.Z);
+
+        var min = new Vector3(float.MaxValue);
+        var max = new Vector3(float.MinValue);
+        foreach (var vertex in model.Vertices)
+        {
+            var point = new Vector3(vertex.X, vertex.Y, vertex.Z);
+            min = Vector3.Min(min, point);
+            max = Vector3.Max(max, point);
+        }
+        return (min + max) * 0.5f;
+    }
+}
 
 /// <summary>
 /// The pieces of a whole district laid out by its world grid <c>CMAP</c>: where each piece lies, where its geometry comes from
@@ -277,11 +297,15 @@ public sealed class CityModel
             foreach (var pickup in piece.PickupTable)
                 if (piece.SpawnPosition(pickup) is { } position)
                     spawns.Add(new CitySpawn(CitySpawnDisplay.Pickups, new ModelMarker(position, 0xFF4BE0B6),
-                        models.Place(piece, pickup, position, source)));
+                        models.Place(piece, pickup, position, source),
+                        $"Pickup #{pickup.Index} · kind 0x{pickup.Kind:X2} · model 0x{pickup.Model:X}\n" +
+                        $"Amount {pickup.Amount} · behaviour 0x{pickup.Behaviour:X2} · power 0x{pickup.Power:X2}"));
             foreach (var enemy in piece.EnemyTable)
                 if (piece.SpawnPosition(enemy) is { } position)
                     spawns.Add(new CitySpawn(CitySpawnDisplay.Enemies, new ModelMarker(position, 0xFFFF6868),
-                        models.Place(piece, enemy, position, source)));
+                        models.Place(piece, enemy, position, source),
+                        $"Enemy #{enemy.Index} · type 0x{enemy.Type:X} · model 0x{enemy.Model:X}\n" +
+                        $"Power 0x{enemy.Power:X2} · flags 0x{enemy.Flags:X4}"));
             if (spawns.Count > 0)
                 result[tileId] = spawns.ToArray();
         }

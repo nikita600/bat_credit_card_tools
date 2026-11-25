@@ -62,6 +62,21 @@ public class FlyCameraTests
     }
 
     [Fact]
+    public void VisibleLabelAnchorDoesNotShowALabelForAnOffscreenSpawn()
+    {
+        var camera = new FlyCamera { Position = new Vector3(10000, 2000, 30000), FixedNear = 1, FixedFar = 1000 };
+        var matrices = camera.ToMatrices(800, 600, cameraRelative: true);
+        var anchor = camera.Position + camera.Forward * 100;
+        var belowFrame = anchor - Vector3.UnitY * 100;
+        var behindCamera = camera.Position - camera.Forward * 100;
+
+        Assert.True(matrices.TryProjectLabel(anchor - Vector3.UnitY * 10, anchor, out var projected));
+        Assert.Equal(0f, projected.Y, 1e-3f);
+        Assert.False(matrices.TryProjectLabel(belowFrame, anchor, out _));
+        Assert.False(matrices.TryProjectLabel(behindCamera, anchor, out _));
+    }
+
+    [Fact]
     public void PointsBehindTheCameraHaveNegativeW()
     {
         var camera = Framed(new Vector3(0, 0, -1));

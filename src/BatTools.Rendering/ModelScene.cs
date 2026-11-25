@@ -70,6 +70,7 @@ public sealed class ModelScene
     internal int FillN, EdgeN, BoneN, JointN, MarkerN;
 
     public int FillCount => FillN;
+    internal int MainFillCount { get; set; }
     public int EdgeCount => EdgeN;
     public int BoneCount => BoneN;
     public int JointCount => JointN;
@@ -135,6 +136,7 @@ public sealed class ModelSceneBuilder
         var vertices = overlay?.Vertices is { } posed && posed.Count == meshVertices.Count ? posed : meshVertices;
         var colours = overlay?.VertexColours is { } vc && vc.Count == vertices.Count ? vc : null;
         scene.FillN = scene.EdgeN = scene.BoneN = scene.JointN = scene.MarkerN = 0;
+        scene.MainFillCount = 0;
         scene.Settings = settings;
         scene.Version = ++_version;
         scene.Atlas = null;
@@ -165,6 +167,7 @@ public sealed class ModelSceneBuilder
         scene.Atlas = atlas;
 
         DrawPart(vertices, primitives, textures, colours, settings.ClipAbove, litMap);
+        scene.MainFillCount = scene.FillN;
         if (overlay?.Parts is { } extraParts)
             foreach (var part in extraParts)
                 DrawPart(part.Vertices, part.Primitives, part.Textures, null, null, null);

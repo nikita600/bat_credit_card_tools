@@ -120,6 +120,34 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
         SceneStamp++;
     }
 
+    [ObservableProperty]
+    private bool _showSpawnLabels;
+
+    internal IEnumerable<(Vector3 Position, string Caption)> SpawnLabels()
+    {
+        if (_model is not { } model || Scene is not { } scene)
+            yield break;
+
+        var display = VisibleSpawns;
+        foreach (var instance in scene.Instances)
+        {
+            if (instance.Piece.Mesh is null)
+                continue;
+
+            foreach (var spawn in model.Spawns(instance.Piece.TileId))
+            {
+                if ((display & spawn.Kind) == 0)
+                    continue;
+
+                var marker = spawn.Marker.Position;
+                var position = ShowSpawnModels && spawn.Model is not null
+                    ? spawn.LabelPosition
+                    : new Vector3(marker.X, marker.Y + 16, marker.Z);
+                yield return (instance.Offset + position, spawn.Caption);
+            }
+        }
+    }
+
     private CitySpawnDisplay VisibleSpawns =>
         (ShowEnemies ? CitySpawnDisplay.Enemies : 0) |
         (ShowPickups ? CitySpawnDisplay.Pickups : 0) |

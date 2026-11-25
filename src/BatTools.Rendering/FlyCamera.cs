@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace BatTools.Rendering;
 
@@ -21,6 +22,23 @@ public readonly record struct CameraMatrices(
     /// minus this world position and <c>Eye</c> is the origin. Zero for ordinary views, whose matrices take world points.
     /// </summary>
     public Vector3 Origin { get; init; }
+
+    /// <summary>Projects a label only when both its target and anchor are in the camera frustum.</summary>
+    public bool TryProjectLabel(Vector3 target, Vector3 anchor, out Vector3 projected)
+    {
+        var matrix = MemoryMarshal.Read<Matrix4x4>(MemoryMarshal.AsBytes(Clip.AsSpan()));
+        var targetClip = Vector4.Transform(new Vector4(target - Origin, 1), matrix);
+        var anchorClip = Vector4.Transform(new Vector4(anchor - Origin, 1), matrix);
+        projected = default;
+        if (!InsideFrustum(targetClip) || !InsideFrustum(anchorClip))
+            return false;
+
+        projected = new Vector3(anchorClip.X, anchorClip.Y, anchorClip.Z) / anchorClip.W;
+        return true;
+    }
+
+    private static bool InsideFrustum(Vector4 point) =>
+        point.W > 0 && MathF.Abs(point.X) <= point.W && MathF.Abs(point.Y) <= point.W && MathF.Abs(point.Z) <= point.W;
 }
 
 /// <summary>
