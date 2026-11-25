@@ -296,10 +296,12 @@ public sealed class CityModel
             var spawns = new List<CitySpawn>(piece.Enemies + piece.Pickups);
             foreach (var pickup in piece.PickupTable)
                 if (piece.SpawnPosition(pickup) is { } position)
+                {
+                    var (name, effect) = PickupDescription.Describe(pickup);
                     spawns.Add(new CitySpawn(CitySpawnDisplay.Pickups, new ModelMarker(position, 0xFF4BE0B6),
                         models.Place(piece, pickup, position, source),
-                        $"Pickup #{pickup.Index} · kind 0x{pickup.Kind:X2} · model 0x{pickup.Model:X}\n" +
-                        $"Amount {pickup.Amount} · behaviour 0x{pickup.Behaviour:X2} · power 0x{pickup.Power:X2}"));
+                        $"{name} ? #{pickup.Index} ? 0x{pickup.Kind:X2}\n{effect} ? {PickupDescription.SpawnStatus(pickup)}"));
+                }
             foreach (var enemy in piece.EnemyTable)
                 if (piece.SpawnPosition(enemy) is { } position)
                     spawns.Add(new CitySpawn(CitySpawnDisplay.Enemies, new ModelMarker(position, 0xFFFF6868),

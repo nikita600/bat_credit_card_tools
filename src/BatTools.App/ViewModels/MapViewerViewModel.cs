@@ -269,20 +269,10 @@ public sealed partial class MapViewerViewModel : ViewerViewModel, IDisposable
                 $"Model {enemy.Model} · {(enemy.Enabled ? "Enabled" : "Inactive by default")}", map.SpawnPosition(enemy)));
         foreach (var pickup in map.PickupTable)
         {
-            var kind = pickup.Kind switch
-            {
-                0 => "Health",
-                >= 1 and <= 3 => "Ability upgrade",
-                >= 4 and <= 6 => "Temporary boost",
-                7 => "Power cell",
-                9 => "Full restore",
-                0x0C or >= 0x10 and <= 0x22 or 0x24 or 0x25 or 0x30 or 0x31 or >= 0x33 and <= 0x39 => "Gadget",
-                >= 0x50 and <= 0x59 => "Clue",
-                _ => "Pickup",
-            };
-            var status = pickup.Behaviour == 2 ? "Vehicle drop" : pickup.Enabled ? "Enabled" : "Inactive by default";
-            spawns.Add(new SpawnItem(spawns.Count, false, $"Pickup #{pickup.Index} · {kind}",
-                $"Kind 0x{pickup.Kind:X2} · Model {pickup.Model} · Amount {pickup.Amount} · {status}", map.SpawnPosition(pickup)));
+            var (name, effect) = PickupDescription.Describe(pickup);
+            spawns.Add(new SpawnItem(spawns.Count, false, $"Pickup #{pickup.Index} ? {name}",
+                $"{effect} ? {PickupDescription.SpawnStatus(pickup)} ? Kind 0x{pickup.Kind:X2} ? Model {pickup.Model} ? Amount {pickup.Amount}",
+                map.SpawnPosition(pickup)));
         }
         return spawns;
     }
