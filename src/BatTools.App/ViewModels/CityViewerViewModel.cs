@@ -293,6 +293,7 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
         Scene = new CityScene
         {
             Atlas = model.Atlas, Settings = _settings, Generation = _generation,
+            Sky = model.Sky,
             FogRange = ShowGameFog ? model.FogRange : Vector2.Zero,
         };
         OnPropertyChanged(nameof(HasGameFog));

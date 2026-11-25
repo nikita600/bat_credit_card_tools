@@ -44,12 +44,13 @@ public sealed class CityModel
 
     private CityModel(ChunkArchives chunks, Dictionary<string, TilePageSprites> pages, SpriteAtlas atlas,
         IReadOnlyList<PlacedPiece> placements, IReadOnlyDictionary<int, CityPiece> pieces, IReadOnlyDictionary<int, CitySpawn[]> spawns,
-        ExeInfo? exe, LevelRecord? level, string description)
+        ExeInfo? exe, LevelRecord? level, SpriteTexture?[] sky, string description)
     {
         _chunks = chunks;
         _pages = pages;
         _spawns = spawns;
         Atlas = atlas;
+        Sky = sky;
         Placements = placements;
         Pieces = pieces;
         Description = description;
@@ -60,6 +61,8 @@ public sealed class CityModel
 
     /// <summary>One atlas of every sprite of the district's tile pages.</summary>
     public SpriteAtlas Atlas { get; }
+
+    public IReadOnlyList<SpriteTexture?> Sky { get; }
 
     /// <summary>Cells whose piece exists in the chunk archive, row by row.</summary>
     public IReadOnlyList<PlacedPiece> Placements { get; }
@@ -155,13 +158,32 @@ public sealed class CityModel
         var spawns = LoadSpawns(files, chunks, pieces.Keys, pages, exteriorModelArchive ?? mcdPath, sharedInteriorChunk, exe);
         var spawnSprites = spawns.Values.SelectMany(group => group).Select(spawn => spawn.Model).OfType<ModelPart>().SelectMany(part => part.Primitives
             .Select(p => part.Textures?.Page(p.UvPage) is { } page && p.UvIndex < page.Count ? page[p.UvIndex] : null));
-        var atlas = SpriteAtlas.Pack(pages.Values.SelectMany(p => p.Sprites).Concat(spawnSprites)
+        var sky = LoadSky(files, mcdPath, level);
+        var atlas = SpriteAtlas.Pack(sky.Concat(pages.Values.SelectMany(p => p.Sprites)).Concat(spawnSprites)
             .OfType<SpriteTexture>().Where(s => s.Width > 0 && s.Height > 0), SpriteAtlas.MaxSize);
         var description = $"{district}: {placements.Count} pieces on the grid ({pieces.Count} distinct), " +
                           $"{pages.Count} tile pages, atlas {atlas.Width} x {atlas.Height}" +
                           (missing > 0 ? $", {missing} cells name a piece that is not in the chunk archive" : "") +
                           (pages.Count == 0 ? $" · no tile pages: flat shading" : tilePages.Note);
-        return new CityModel(chunks, pages, atlas, placements, pieces, spawns, exe, level, description);
+        return new CityModel(chunks, pages, atlas, placements, pieces, spawns, exe, level, sky, description);
+    }
+
+    private static SpriteTexture?[] LoadSky(IGameFiles files, string archive, LevelRecord? level)
+    {
+        if (level is null || (level.Flags & 0x10) == 0 || level.TexturesKind9 < 16)
+            return [];
+
+        var form = ModelTextureLoader.ScanArchive(files, archive).FirstOrDefault(form => form.Name == "TPGE");
+        if (form is null)
+            return [];
+
+        // Texture set 9 is encoded as 'c' by Textures_GetTexPage.
+        var sprites = ModelUv.BuildSpriteTable(form.Pages, 'c');
+        if (sprites.Count < 16)
+            return [];
+
+        var missingPalettes = 0;
+        return sprites.Take(16).Select(sprite => ModelTextureLoader.Decode(sprite, ref missingPalettes)).ToArray();
     }
 
     public static DistrictTilePages ReadTexturePages(IGameFiles files, string gridPath, ExeInfo? exe)

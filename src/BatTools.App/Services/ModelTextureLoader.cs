@@ -157,7 +157,7 @@ public static class ModelTextureLoader
     }
 
     /// <summary>One sprite record through its palette: 4 bpp pages use the palette the record names, 8 bpp pages their single CLUT.</summary>
-    private static SpriteTexture? Decode(SpriteRef sprite, ref int missingPalettes)
+    internal static SpriteTexture? Decode(SpriteRef sprite, ref int missingPalettes)
     {
         var (page, bound) = sprite;
         if (page.Image is not { } image || bound.Width == 0 || bound.Height == 0)

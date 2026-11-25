@@ -31,6 +31,8 @@ public sealed class CityScene
     /// <summary>The pieces to draw now.</summary>
     public IReadOnlyList<CityInstance> Instances { get => _instances; set => _instances = value as CityInstance[] ?? [.. value]; }
 
+    public IReadOnlyList<SpriteTexture?> Sky { get; init; } = [];
+
     public Vector2 FogRange { get; set; }
 
     public SpriteAtlas? Atlas { get; init; }

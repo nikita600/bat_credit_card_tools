@@ -139,9 +139,34 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         void main() { fragColour = vec4(vColour.rgb, 1.0); }
         """;
 
+    private const string SkyVertexShader = """
+        uniform vec4 uScreenRect;
+        out vec2 vUv;
+        void main() {
+            vUv = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+            vec2 pixel = uScreenRect.xy + vUv * uScreenRect.zw;
+            gl_Position = vec4(pixel.x / 160.0 - 1.0, 1.0 - pixel.y / 120.0, 0.0, 1.0);
+        }
+        """;
+
+    private const string SkyFragmentShader = """
+        uniform sampler2D uAtlas;
+        uniform vec4 uSprite;
+        in vec2 vUv;
+        layout(location = 0) out vec4 fragColour;
+        void main() {
+            ivec2 size = ivec2(uSprite.zw);
+            ivec2 pixel = clamp(ivec2(vUv * uSprite.zw), ivec2(0), size - 1);
+            vec4 texel = texelFetch(uAtlas, ivec2(uSprite.xy) + pixel, 0);
+            if (texel.a == 0.0) discard;
+            fragColour = vec4(texel.rgb * (70.0 / 128.0), 1.0);
+        }
+        """;
+
     private readonly GL _gl;
     private readonly bool _es;
-    private readonly Program _fill, _edge, _colour;
+    private readonly Program _fill, _edge, _colour, _sky;
+    private readonly uint _skyVao;
     private readonly Mesh _fillMesh, _edgeMesh, _boneMesh, _jointMesh;
     private readonly uint _dummyTexture;
     private uint _atlasTexture;
@@ -159,6 +184,9 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         _fill = new Program(gl, es, FillVertexShader, FillFragmentShader, "uClip", "uRot", "uAtlas", "uFogRange", "uViewDir", "uEye", "uPersp", "uOffset");
         _edge = new Program(gl, es, EdgeVertexShader, EdgeFragmentShader, "uClip", "uViewDir", "uEye", "uPersp", "uBias", "uCull", "uOffset");
         _colour = new Program(gl, es, ColourVertexShader, ColourFragmentShader, "uClip", "uPointSize", "uOffset");
+
+        _sky = new Program(gl, es, SkyVertexShader, SkyFragmentShader, "uScreenRect", "uSprite", "uAtlas");
+        _skyVao = gl.GenVertexArray();
 
         _fillMesh = NewFillMesh(gl);
         _edgeMesh = NewEdgeMesh(gl);
@@ -335,6 +363,8 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         var gl = _gl;
         BeginFrame(framebuffer, pixelWidth, pixelHeight);
         UploadAtlas(city.Atlas);
+        if (camera.Perspective && city.Sky.Count >= 16 && city.Atlas is { } atlas)
+            RenderSky(city.Sky, atlas, camera.ViewDirection);
         if (city.Generation != _cityGeneration)
         {
             ClearPieces();
@@ -469,6 +499,42 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         }
     }
 
+    private void RenderSky(IReadOnlyList<SpriteTexture?> sky, SpriteAtlas atlas, Vector3 forward)
+    {
+        // DrawScrollingBackground projects onto the game's 320 x 240 screen.
+        var yaw = (int)(MathF.Atan2(forward.X, forward.Z) * (2048 / MathF.PI));
+        var pitch = (int)(MathF.Asin(Math.Clamp(forward.Y, -1, 1)) * (2048 / MathF.PI));
+        var scroll = (-yaw) & 0xFFF;
+        var firstColumn = scroll / 256;
+        var left = -(scroll % 256) / 2;
+        var top = -40 - pitch * 4 / 10;
+
+        var gl = _gl;
+        gl.Disable(EnableCap.DepthTest);
+        gl.Disable(EnableCap.CullFace);
+        gl.UseProgram(_sky.Id);
+        gl.ActiveTexture(TextureUnit.Texture0);
+        gl.BindTexture(TextureTarget.Texture2D, _atlasTexture);
+        gl.Uniform1(_sky.Uniform("uAtlas"), 0);
+        gl.BindVertexArray(_skyVao);
+        // The PS1 ordering table draws the most recently queued quad first.
+        for (var column = 3; column >= 0; column--)
+        for (var row = 2; row >= 0; row--)
+        {
+            // OVL2 BackdropTileNumbers stores three consecutive sprites per column, starting at index 4.
+            var index = 4 + ((firstColumn + column) & 3) * 3 + row;
+            if (sky[index] is not { } sprite || !atlas.TryGet(sprite, out var rect))
+                continue;
+
+            gl.Uniform4(_sky.Uniform("uScreenRect"), left + column * 128f, top + row * 55f,
+                rect.Width * 2f + 2f, rect.Height);
+            gl.Uniform4(_sky.Uniform("uSprite"), (float)rect.X, rect.Y, rect.Width, rect.Height);
+            gl.DrawArrays(PrimitiveType.TriangleStrip, 0, 4);
+        }
+        gl.BindVertexArray(0);
+        gl.Enable(EnableCap.DepthTest);
+    }
+
     private void ClearPieces()
     {
         foreach (var gpu in _pieces.Values)
@@ -587,6 +653,8 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         _fill.Dispose(_gl);
         _edge.Dispose(_gl);
         _colour.Dispose(_gl);
+        _sky.Dispose(_gl);
+        _gl.DeleteVertexArray(_skyVao);
         _fillMesh.Dispose(_gl);
         _edgeMesh.Dispose(_gl);
         _boneMesh.Dispose(_gl);
