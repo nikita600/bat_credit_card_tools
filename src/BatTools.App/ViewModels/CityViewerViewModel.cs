@@ -90,6 +90,12 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
     private bool _showPickups = true;
 
     [ObservableProperty]
+    private bool _showObjects = true;
+
+    [ObservableProperty]
+    private bool _showLifts = true;
+
+    [ObservableProperty]
     private bool _showSpawnModels = true;
 
     [ObservableProperty]
@@ -151,6 +157,8 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
     private CitySpawnDisplay VisibleSpawns =>
         (ShowEnemies ? CitySpawnDisplay.Enemies : 0) |
         (ShowPickups ? CitySpawnDisplay.Pickups : 0) |
+        (ShowObjects ? CitySpawnDisplay.Objects : 0) |
+        (ShowLifts ? CitySpawnDisplay.Lifts : 0) |
         (ShowSpawnModels ? CitySpawnDisplay.Models : 0);
 
     /// <summary>Radius around the camera, in pieces (32768 units), that is drawn.</summary>
@@ -251,6 +259,8 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
 
     partial void OnShowEnemiesChanged(bool value) => RefreshSpawnDisplay();
     partial void OnShowPickupsChanged(bool value) => RefreshSpawnDisplay();
+    partial void OnShowObjectsChanged(bool value) => RefreshSpawnDisplay();
+    partial void OnShowLiftsChanged(bool value) => RefreshSpawnDisplay();
     partial void OnShowSpawnModelsChanged(bool value)
     {
         NewScene();

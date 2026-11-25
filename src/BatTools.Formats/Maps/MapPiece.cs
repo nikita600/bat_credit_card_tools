@@ -68,7 +68,8 @@ public sealed class MapPiece
 
     private MapPiece(byte[] source, int chunkStart, int chunkSize, IReadOnlyList<MapCell> cells,
         IReadOnlyList<ModelVertex> meshVertices, IReadOnlyList<ModelPrimitive> meshPrimitives, IReadOnlyList<ushort> animationUv,
-        IReadOnlyList<MapScript> scriptTable, IReadOnlyList<MapEnemy> enemyTable, IReadOnlyList<MapPickup> pickupTable)
+        IReadOnlyList<MapScript> scriptTable, IReadOnlyList<MapEnemy> enemyTable, IReadOnlyList<MapPickup> pickupTable,
+        IReadOnlyList<MapObject> objectTable, IReadOnlyList<MapLift> liftTable)
     {
         _source = source;
         _chunkStart = chunkStart;
@@ -80,6 +81,8 @@ public sealed class MapPiece
         ScriptTable = scriptTable;
         EnemyTable = enemyTable;
         PickupTable = pickupTable;
+        ObjectTable = objectTable;
+        LiftTable = liftTable;
     }
 
     /// <summary>The scripts of the script section (<c>H+0x38</c>, body relative), in file order; <see cref="Scripts"/> of them.</summary>
@@ -87,6 +90,8 @@ public sealed class MapPiece
 
     public IReadOnlyList<MapEnemy> EnemyTable { get; }
     public IReadOnlyList<MapPickup> PickupTable { get; }
+    public IReadOnlyList<MapObject> ObjectTable { get; }
+    public IReadOnlyList<MapLift> LiftTable { get; }
 
     /// <summary>
     /// The vertices in the layout of a model: the pairs at <c>H+0x04</c> are <c>(x, y)</c> (y is the vertical axis, 0..~9000) and the
@@ -140,6 +145,31 @@ public sealed class MapPiece
 
     /// <summary>The pickup keeps its stored x/z offsets. Coordinates match the map mesh.</summary>
     public ModelVertex? SpawnPosition(MapPickup pickup) => SpawnPosition(pickup.X, pickup.Z, pickup.UnderCeiling);
+
+    public ModelVertex? SpawnPosition(MapObject item)
+    {
+        int x = item.X, z = item.Z;
+        if ((uint)x >= PieceSize || (uint)z >= PieceSize)
+            return null;
+        if ((item.Flags & 1) != 0 && item.Kind != 0x68)
+        {
+            x = (x & -CellSize) + CellSize / 2;
+            z = (z & -CellSize) + CellSize / 2;
+        }
+
+        if (item.Kind is 0x59 or 0x65)
+            return new ModelVertex((short)(x - PieceSize / 2), (short)(item.ModelByte << 5), (short)(z - PieceSize / 2));
+        if ((item.Flags & 0x40) == 0 || item.Kind == 0x68)
+            return SpawnPosition(x, z, false);
+
+        var cell = Cell(x / CellSize, z / CellSize);
+        return cell.Ceiling == 0 || (cell.Flags & 8) != 0 ? null
+            : new ModelVertex((short)(x - PieceSize / 2), (short)(cell.Ceiling * 32), (short)(z - PieceSize / 2));
+    }
+
+    public ModelVertex? SpawnPosition(MapLift lift) =>
+        lift.X >= PieceSize || lift.Z >= PieceSize ? null
+            : new ModelVertex((short)(lift.X - PieceSize / 2), (short)lift.StartHeight, (short)(lift.Z - PieceSize / 2));
 
     private ModelVertex? SpawnPosition(int x, int z, bool underCeiling)
     {
@@ -286,7 +316,9 @@ public sealed class MapPiece
         var chunkBytes = source.AsMemory(chunk.DataOffset, chunk.Size);
         var enemies = ReadBodyRecords(chunkBytes, 0x24, 0x58, MapEnemy.Size, "enemy", static (i, r) => new MapEnemy(i, r));
         var pickups = ReadBodyRecords(chunkBytes, 0x28, 0x5A, MapPickup.Size, "pickup", static (i, r) => new MapPickup(i, r));
-        return new MapPiece(source, chunk.DataOffset, chunk.Size, cells, vertices, primitives, animationUv, scriptTable, enemies, pickups);
+        var objects = ReadBodyRecords(chunkBytes, 0x2C, 0x5C, MapObject.Size, "3D object", static (i, r) => new MapObject(i, r));
+        var lifts = ReadBodyRecords(chunkBytes, 0x30, 0x60, MapLift.Size, "lift", static (i, r) => new MapLift(i, r));
+        return new MapPiece(source, chunk.DataOffset, chunk.Size, cells, vertices, primitives, animationUv, scriptTable, enemies, pickups, objects, lifts);
     }
 
     private static T[] ReadBodyRecords<T>(ReadOnlyMemory<byte> payload, int offsetField, int countField, int size,

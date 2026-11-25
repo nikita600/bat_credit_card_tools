@@ -37,3 +37,51 @@ public sealed class MapPickup(int index, ReadOnlyMemory<byte> raw)
     public bool Enabled => Power >= 0x80;
     public bool UnderCeiling => (Flags & 0x40) != 0;
 }
+
+/// <summary>A scripted 3D object record in MAP0.</summary>
+public sealed class MapObject(int index, ReadOnlyMemory<byte> raw)
+{
+    internal const int Size = 28;
+
+    public int Index { get; } = index;
+    public ReadOnlyMemory<byte> Raw { get; } = raw;
+    public ushort X => BinaryPrimitives.ReadUInt16LittleEndian(Raw.Span[4..]);
+    public ushort Z => BinaryPrimitives.ReadUInt16LittleEndian(Raw.Span[6..]);
+    public byte Kind => Raw.Span[8];
+    public byte Flags => Raw.Span[9];
+    public byte Behaviour => Raw.Span[10];
+    public byte Script => Raw.Span[12];
+    public byte ModelByte => Raw.Span[17];
+    public int Yaw => ((0x30 - Raw.Span[18]) & 0x1F) << 7;
+    public byte Power => Raw.Span[19];
+    public bool InitiallyPowered => Power >= 0x80;
+    public bool CreatedAtLowPower => (Flags & 4) != 0;
+    public ushort Energy => BinaryPrimitives.ReadUInt16LittleEndian(Raw.Span[22..]);
+    public int? Model => Kind switch
+    {
+        0x59 or 0x65 or 0x68 => null,
+        0x58 => ModelByte,
+        >= 0x5A and <= 0x63 => 0x1E0 + ModelByte,
+        _ => 0xA0 + ModelByte,
+    };
+}
+
+/// <summary>A moving platform or ceiling record in MAP0.</summary>
+public sealed class MapLift(int index, ReadOnlyMemory<byte> raw)
+{
+    internal const int Size = 20;
+
+    public int Index { get; } = index;
+    public ReadOnlyMemory<byte> Raw { get; } = raw;
+    public ushort X => BinaryPrimitives.ReadUInt16LittleEndian(Raw.Span[4..]);
+    public ushort Z => BinaryPrimitives.ReadUInt16LittleEndian(Raw.Span[6..]);
+    public ushort Lower => BinaryPrimitives.ReadUInt16LittleEndian(Raw.Span[8..]);
+    public ushort Upper => BinaryPrimitives.ReadUInt16LittleEndian(Raw.Span[10..]);
+    public byte Width => Raw.Span[12];
+    public byte Depth => Raw.Span[13];
+    public bool IsCeiling => (Raw.Span[15] & 0x20) != 0;
+    public byte Power => Raw.Span[16];
+    public bool InitiallyPowered => Power >= 0x80;
+    public int? Model => Raw.Span[17] == 0xFF ? null : 0x160 + Raw.Span[17];
+    public int StartHeight => Raw.Span[19] << 5;
+}

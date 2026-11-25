@@ -17,6 +17,8 @@ public enum CitySpawnDisplay
     Enemies = 1,
     Pickups = 2,
     Models = 4,
+    Objects = 8,
+    Lifts = 16,
 }
 
 /// <summary>A spawn in the local coordinates of its map piece.</summary>
@@ -291,10 +293,13 @@ public sealed class CityModel
         var pickupNames = PickupDescription.LoadNames(files, exe);
         foreach (var tileId in tileIds)
         {
-            if (chunks.Read(tileId) is not { } piece || piece.Enemies + piece.Pickups == 0)
+            if (chunks.Read(tileId) is not { } piece)
+                continue;
+            var count = piece.Enemies + piece.Pickups + piece.Objects + piece.Lifts;
+            if (count == 0)
                 continue;
             var source = new MapTextureSource("", piece.TextureKeys.Select(k => SpritesOf(pages, k)).ToArray(), 0, "");
-            var spawns = new List<CitySpawn>(piece.Enemies + piece.Pickups);
+            var spawns = new List<CitySpawn>(count);
             foreach (var pickup in piece.PickupTable)
                 if (piece.SpawnPosition(pickup) is { } position)
                 {
@@ -309,6 +314,29 @@ public sealed class CityModel
                         models.Place(piece, enemy, position, source),
                         $"Enemy #{enemy.Index} · type 0x{enemy.Type:X} · model 0x{enemy.Model:X}\n" +
                         $"Power 0x{enemy.Power:X2} · flags 0x{enemy.Flags:X4}"));
+            foreach (var item in piece.ObjectTable)
+            {
+                if ((!item.InitiallyPowered && !item.CreatedAtLowPower) ||
+                    (item.Kind != 0x68 && item.Behaviour >= 13) || piece.SpawnPosition(item) is not { } position)
+                    continue;
+
+                var part = item.InitiallyPowered ? models.Place(piece, item.Model, position, item.Yaw, source) : null;
+                var description = item.Model is { } number ? $"model {number}" : "procedural object";
+                spawns.Add(new CitySpawn(CitySpawnDisplay.Objects, new ModelMarker(position, 0xFFFFC46B), part,
+                    $"Object #{item.Index} · kind 0x{item.Kind:X2} · {description}\n" +
+                    $"Behaviour {item.Behaviour} · power 0x{item.Power:X2} · HP {item.Energy}"));
+            }
+            foreach (var lift in piece.LiftTable)
+            {
+                if (piece.SpawnPosition(lift) is not { } position)
+                    continue;
+
+                var part = models.Place(piece, lift.Model, position, 0, source);
+                var name = lift.IsCeiling ? "Ceiling lift" : "Lift";
+                spawns.Add(new CitySpawn(CitySpawnDisplay.Lifts, new ModelMarker(position, 0xFFBAA7FF), part,
+                    $"{name} #{lift.Index} · {lift.Width}×{lift.Depth} cells\n" +
+                    $"Height {lift.StartHeight} ({lift.Lower}–{lift.Upper}) · power 0x{lift.Power:X2}"));
+            }
             if (spawns.Count > 0)
                 result[tileId] = spawns.ToArray();
         }
@@ -320,7 +348,8 @@ public sealed class CityModel
 
     /// <summary>Builds the mesh of one piece for the given display settings (solid / edges / textured / culling / undrawn); null when the piece cannot be read.</summary>
     public ModelScene? BuildMesh(int tileId, ModelViewSettings settings,
-        CitySpawnDisplay display = CitySpawnDisplay.Enemies | CitySpawnDisplay.Pickups | CitySpawnDisplay.Models)
+        CitySpawnDisplay display = CitySpawnDisplay.Enemies | CitySpawnDisplay.Pickups | CitySpawnDisplay.Models |
+            CitySpawnDisplay.Objects | CitySpawnDisplay.Lifts)
     {
         if (_chunks.Read(tileId) is not { } piece)
             return null;
@@ -336,7 +365,7 @@ public sealed class CityModel
 
     private static ModelOverlay? BuildSpawnOverlay(IReadOnlyList<CitySpawn> spawns, CitySpawnDisplay display)
     {
-        if (spawns.Count == 0 || (display & (CitySpawnDisplay.Enemies | CitySpawnDisplay.Pickups)) == 0)
+        if (spawns.Count == 0 || (display & ~CitySpawnDisplay.Models) == 0)
             return null;
         var parts = new List<ModelPart>();
         var markers = new List<ModelMarker>();

@@ -87,6 +87,12 @@ public static class MapSpawnModelLoader
             _assets.Place(FindDistrictModel(pickup.Model, enemy: false) ?? Find(_common, pickup.Model, enemy: false), position,
                 0, -1, piece.TextureKeys, source);
 
+        public ModelPart? Place(MapPiece piece, int? model, ModelVertex position, int yaw, MapTextureSource source) =>
+            model is { } number
+                ? _assets.Place(FindDistrictModel(number, enemy: false) ?? Find(_common, number, enemy: false),
+                    position, yaw, -1, piece.TextureKeys, source)
+                : null;
+
         private (FormEntry Entry, ModelMesh Mesh)? FindDistrictModel(int number, bool enemy) =>
             Find(_district, number, enemy) ?? Find(_variants, number, enemy);
     }

@@ -239,6 +239,8 @@
                         ToolTip.Tip="Turn off to show all visible spawns as coloured dots in the 3D view." />
               <CheckBox Content="Game fog" IsChecked="{Binding ShowGameFog}" IsVisible="{Binding HasGameFog}" />
               <CheckBox Content="Spawn labels" IsChecked="{Binding ShowSpawnLabels}" />
+              <CheckBox Content="3D objects" IsChecked="{Binding ShowObjects}" Foreground="#FFC46B" Margin="0,0,12,0" />
+              <CheckBox Content="Lifts" IsChecked="{Binding ShowLifts}" Foreground="#BAA7FF" Margin="0,0,12,0" />
               <CheckBox Content="Sky sprites" IsChecked="{Binding ShowSkySprites}" IsVisible="{Binding HasSkySprites}" />
             </WrapPanel>
             <Grid ColumnDefinitions="110,*,60" IsVisible="{Binding IsReady}">

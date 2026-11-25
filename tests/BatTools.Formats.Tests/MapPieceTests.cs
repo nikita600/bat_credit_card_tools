@@ -108,6 +108,47 @@ public class MapPieceTests
     }
 
     [Fact]
+    public void PlacesObjectsAtTheirSnappedCeilingAndLiftsAtTheirStartHeight()
+    {
+        const int objectsAt = CellsAt + MapPiece.CellTableSize;
+        const int liftsAt = objectsAt + 28;
+        var payload = Payload(h =>
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(h[0x2C..], objectsAt - MapPiece.HeaderSize);
+            BinaryPrimitives.WriteUInt32LittleEndian(h[0x30..], liftsAt - MapPiece.HeaderSize);
+            BinaryPrimitives.WriteUInt16LittleEndian(h[0x5C..], 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(h[0x60..], 1);
+        }, cells => cells[8 + 5] = 80);
+        Array.Resize(ref payload, liftsAt + 20);
+        var item = payload.AsSpan(objectsAt, 28);
+        BinaryPrimitives.WriteUInt16LittleEndian(item[4..], 530);
+        BinaryPrimitives.WriteUInt16LittleEndian(item[6..], 16);
+        item[8] = 0x60;
+        item[9] = 0x41;
+        item[17] = 7;
+        item[18] = 0x28;
+        item[19] = 0x80;
+        var platform = payload.AsSpan(liftsAt, 20);
+        BinaryPrimitives.WriteUInt16LittleEndian(platform[4..], 768);
+        BinaryPrimitives.WriteUInt16LittleEndian(platform[6..], 256);
+        platform[15] = 0x20;
+        platform[17] = 2;
+        platform[19] = 24;
+
+        var piece = MapPiece.Read(Form("0000", "MAP0", payload));
+        var mapObject = Assert.Single(piece.ObjectTable);
+        var lift = Assert.Single(piece.LiftTable);
+        Assert.Equal(0x1E7, mapObject.Model);
+        Assert.Equal(1024, mapObject.Yaw);
+        Assert.True(mapObject.InitiallyPowered);
+        Assert.Equal(new ModelVertex(768 - 16384, 2560, 256 - 16384), piece.SpawnPosition(mapObject));
+        Assert.Equal(0x162, lift.Model);
+        Assert.True(lift.IsCeiling);
+        Assert.False(lift.InitiallyPowered);
+        Assert.Equal(new ModelVertex(768 - 16384, 768, 256 - 16384), piece.SpawnPosition(lift));
+    }
+
+    [Fact]
     public void ReadsSpawnRecordsAndPlacesThemInMeshCoordinates()
     {
         var piece = MapPiece.Read(Synthetic());
