@@ -26,6 +26,8 @@ public sealed class TreeNodeViewModel
     private readonly Func<ReadOnlyMemory<byte>>? _contentLoader;
     private IReadOnlyList<TreeNodeViewModel>? _children;
 
+    public bool IsExpanded { get; set; }
+
     public string Name { get; }
     public string Path { get; }
     public NodeKind Kind { get; }

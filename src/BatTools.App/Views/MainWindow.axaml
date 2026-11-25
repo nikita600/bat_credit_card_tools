@@ -661,6 +661,7 @@
       <Setter Property="MinHeight" Value="0" />
     </Style>
     <Style Selector="TreeView.workspace TreeViewItem">
+      <Setter Property="IsExpanded" Value="{ReflectionBinding IsExpanded, Mode=TwoWay}" />
       <Setter Property="MinHeight" Value="26" />
     </Style>
     <Style Selector="TabControl.side">

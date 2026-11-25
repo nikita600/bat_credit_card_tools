@@ -30,6 +30,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private readonly IWindowServices _window;
     private DiscImageFiles? _image;
     private int _selectionVersion;
+    private int _imageVersion;
+    private bool _disposed;
+    private string? _imagePath;
     private (IReadOnlyList<int>? Flags, string? Note, SineTable? Sine, ExeInfo? Exe)? _exeData;
     private IReadOnlyList<TextureFormEntry>? _discTextureForms;
 
@@ -76,12 +79,27 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         await OpenImageAsync(path);
     }
 
-    public async Task OpenImageAsync(string path)
+    public Task RestoreLastFileAsync()
     {
+        var last = LastOpenedFile.Load();
+        return last is not null && File.Exists(last.ImagePath)
+            ? OpenImageAsync(last.ImagePath, last)
+            : Task.CompletedTask;
+    }
+
+    public Task OpenImageAsync(string path) => OpenImageAsync(path, null);
+
+    private async Task OpenImageAsync(string path, LastOpenedFile? restore)
+    {
+        if (_disposed)
+            return;
+
         CloseImage();
+        var version = _imageVersion;
         Status = $"Opening {path}…";
         try
         {
+            path = Path.GetFullPath(path);
             var (image, roots, assetRoots) = await Task.Run(() =>
             {
                 var opened = DiscImageFiles.Open(path);
@@ -95,7 +113,14 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                     throw;
                 }
             });
+            if (version != _imageVersion)
+            {
+                image.Dispose();
+                return;
+            }
+
             _image = image;
+            _imagePath = path;
             foreach (var node in roots)
                 Roots.Add(node);
             foreach (var node in assetRoots)
@@ -104,18 +129,71 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             Title = $"{AppTitle} — {Path.GetFileName(path)}";
             Status = $"{path} · volume {image.VolumeId} · {image.EnumeratePaths().Count()} files";
             Viewer = new MessageViewerViewModel(Path.GetFileName(path), "Select a file in the tree.");
+            if (restore?.NodePath is { } nodePath && RestoreSelection(nodePath, restore.AssetTab))
+                return;
+
+            if (restore is null)
+                new LastOpenedFile(path, null, false).Save();
         }
         catch (Exception exception)
         {
+            if (version != _imageVersion)
+                return;
+
             Status = $"Failed to open {path}";
             Viewer = new MessageViewerViewModel("Cannot open the image", exception.Message);
         }
     }
 
+    private bool RestoreSelection(string path, bool assetTab)
+    {
+        if (assetTab)
+        {
+            foreach (var group in AssetRoots)
+            {
+                var node = group.Children.FirstOrDefault(child => child.Path == path && child.HasContent);
+                if (node is null)
+                    continue;
+
+                group.IsExpanded = true;
+                SelectedTab = 1;
+                SelectedAssetNode = node;
+                return true;
+            }
+        }
+
+        var nodes = (IEnumerable<TreeNodeViewModel>)Roots;
+        var parents = new List<TreeNodeViewModel>();
+        var parts = path.Split('/');
+        var prefix = "";
+        foreach (var part in parts)
+        {
+            prefix = prefix.Length == 0 ? part : $"{prefix}/{part}";
+            var node = nodes.FirstOrDefault(child => child.Path == prefix && child.Kind != NodeKind.Error);
+            if (node is null)
+                return false;
+
+            if (prefix == path && node.HasContent)
+            {
+                foreach (var parent in parents)
+                    parent.IsExpanded = true;
+                SelectedTab = 0;
+                SelectedNode = node;
+                return true;
+            }
+
+            parents.Add(node);
+            nodes = node.Children;
+        }
+        return false;
+    }
+
     [RelayCommand(CanExecute = nameof(IsImageOpen))]
     private void CloseImage()
     {
+        _imageVersion++;
         _selectionVersion++;
+        _imagePath = null;
         _exeData = null;
         _discTextureForms = null;
         SelectedNode = null;
@@ -199,6 +277,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                 if (viewer is ModelViewerViewModel models)
                     models.PickSavePath = name => _window.PickSaveFileAsync("Export glTF", name, "glb", "Binary glTF (*.glb)");
                 Viewer = viewer;
+                if (viewer is not MessageViewerViewModel && _imagePath is { } imagePath)
+                    new LastOpenedFile(imagePath, node.Path, SelectedTab == 1).Save();
             }
         }
         catch (Exception exception)
@@ -489,5 +569,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    public void Dispose() => _image?.Dispose();
+    public void Dispose()
+    {
+        _disposed = true;
+        CloseImage();
+    }
 }

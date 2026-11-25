@@ -19,9 +19,11 @@ public partial class App : Application
             window.DataContext = viewModel;
             desktop.MainWindow = window;
 
-            // Optional: a disc image path on the command line is opened at start.
+            // An explicit command-line image takes precedence over the saved session.
             if (desktop.Args is [var imagePath, ..])
                 _ = viewModel.OpenImageAsync(imagePath);
+            else
+                _ = viewModel.RestoreLastFileAsync();
         }
         base.OnFrameworkInitializationCompleted();
     }
