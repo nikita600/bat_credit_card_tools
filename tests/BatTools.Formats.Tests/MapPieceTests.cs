@@ -149,6 +149,32 @@ public class MapPieceTests
     }
 
     [Fact]
+    public void ReadsSpawnProgressWindowsAndIncludesBothEnds()
+    {
+        var data = Synthetic();
+        const int payloadAt = 20;
+        var enemyRecord = data.AsSpan(payloadAt + EnemiesAt + 6 * 36, 36);
+        enemyRecord[0x0B] = 10;
+        BinaryPrimitives.WriteUInt16LittleEndian(enemyRecord[0x1C..], 0x100);
+        var pickupRecord = data.AsSpan(payloadAt + PickupsAt, 20);
+        pickupRecord[0x0D] = 5;
+        pickupRecord[0x0E] = 2;
+        var piece = MapPiece.Read(data);
+
+        var enemy = piece.EnemyTable[6].ProgressWindow;
+        Assert.Equal(new SpawnProgressWindow(10, 256), enemy);
+        Assert.False(enemy.Contains(9));
+        Assert.True(enemy.Contains(255));
+        var pickup = Assert.Single(piece.PickupTable).ProgressWindow;
+        Assert.False(pickup.Contains(4));
+        Assert.True(pickup.Contains(5));
+        Assert.True(pickup.Contains(7));
+        Assert.False(pickup.Contains(8));
+        Assert.False(new SpawnProgressWindow(255, 255).Contains(254));
+        Assert.True(new SpawnProgressWindow(255, 255).Contains(255));
+    }
+
+    [Fact]
     public void ReadsSpawnRecordsAndPlacesThemInMeshCoordinates()
     {
         var piece = MapPiece.Read(Synthetic());

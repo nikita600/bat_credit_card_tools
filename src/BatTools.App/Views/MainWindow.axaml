@@ -243,6 +243,13 @@
               <CheckBox Content="Lifts" IsChecked="{Binding ShowLifts}" Foreground="#BAA7FF" Margin="0,0,12,0" />
               <CheckBox Content="Sky sprites" IsChecked="{Binding ShowSkySprites}" IsVisible="{Binding HasSkySprites}" />
             </WrapPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsReady}">
+              <CheckBox Content="Filter by mission progress" IsChecked="{Binding FilterByMissionProgress}"
+                        ToolTip.Tip="Uses initial spawn power. 0 = before the mission, 1–254 = running, 255 = completed." />
+              <NumericUpDown Minimum="0" Maximum="255" Increment="1" FormatString="0" Width="106"
+                             IsEnabled="{Binding FilterByMissionProgress}" Value="{Binding MissionProgress}"
+                             ToolTip.Tip="Mission progress in half-minute steps. 255 represents a completed mission." />
+            </StackPanel>
             <Grid ColumnDefinitions="110,*,60" IsVisible="{Binding IsReady}">
               <TextBlock Text="Draw radius" VerticalAlignment="Center" />
               <Slider Grid.Column="1" Minimum="1" Maximum="{Binding MaxRadius}" Value="{Binding DrawRadius}" />
@@ -506,6 +513,13 @@
 
     <DataTemplate DataType="vm:MapViewerViewModel">
       <DockPanel>
+        <DockPanel.DataTemplates>
+          <DataTemplate DataType="vm:MapViewerViewModel+ReferenceLink">
+            <Button Command="{Binding Follow}" Margin="0,0,0,3">
+              <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+            </Button>
+          </DataTemplate>
+        </DockPanel.DataTemplates>
         <Border DockPanel.Dock="Top" Padding="12,8" BorderThickness="0,0,0,1"
                 BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
           <StackPanel Spacing="2">
@@ -513,7 +527,7 @@
             <TextBlock Text="{Binding Summary}" Opacity="0.7" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
-        <TabControl>
+        <TabControl SelectedIndex="{Binding MapTabIndex, Mode=TwoWay}">
           <TabItem Header="3D">
             <Grid RowDefinitions="*,Auto,240">
               <Grid Grid.Row="0">
@@ -558,6 +572,10 @@
                         </DataTemplate>
                       </ListBox.ItemTemplate>
                     </ListBox>
+                    <StackPanel Spacing="4" IsVisible="{Binding HasPickupScriptLinks}">
+                      <TextBlock Text="Related scripts" FontWeight="SemiBold" />
+                      <ItemsControl ItemsSource="{Binding PickupScriptLinks}" />
+                    </StackPanel>
                   </StackPanel>
                   <TextBlock Text="{Binding Options.GlStatus}" IsVisible="{Binding Options.UseOpenGl}" Opacity="0.6" TextWrapping="Wrap" />
                   <TextBlock IsVisible="{Binding Options.FlyActive}" Opacity="0.6" TextWrapping="Wrap"
@@ -619,7 +637,14 @@
                 </ListBox.ItemTemplate>
               </ListBox>
               <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-                <SelectableTextBlock Text="{Binding ScriptListing}" Classes="mono" Margin="12,0,12,12" />
+                <StackPanel Margin="12,0,12,12" Spacing="8">
+                  <StackPanel IsVisible="{Binding HasScriptPickupLinks}" Spacing="4">
+                    <TextBlock Text="Related pickups" FontWeight="SemiBold" />
+                    <ItemsControl ItemsSource="{Binding ScriptPickupLinks}" />
+                  </StackPanel>
+                  <SelectableTextBlock Text="{Binding ScriptRewards}" IsVisible="{Binding HasScriptRewards}" />
+                  <SelectableTextBlock Text="{Binding ScriptListing}" Classes="mono" />
+                </StackPanel>
               </ScrollViewer>
             </DockPanel>
           </TabItem>

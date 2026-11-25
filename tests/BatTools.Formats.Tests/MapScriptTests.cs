@@ -12,6 +12,21 @@ public class MapScriptTests
 
     private static ScriptCommand C(byte opcode, byte a = 0, byte b = 0, byte c = 0) => new(opcode, a, b, c);
 
+    [Theory]
+    [InlineData(0x09, null)]
+    [InlineData(0x0A, 2)]
+    [InlineData(0x0B, 2)]
+    [InlineData(0x0C, 2)]
+    [InlineData(0x0D, 2)]
+    [InlineData(0x0E, 2)]
+    [InlineData(0x0F, 2)]
+    [InlineData(0x10, null)]
+    [InlineData(0x7D, null)]
+    public void LinksOnlyCommandsThatAddressALocalPickup(byte opcode, int? expectedIndex)
+    {
+        Assert.Equal(expectedIndex, MapScriptDisassembler.PickupRecordIndex(C(opcode, 2, 1)));
+    }
+
     /// <summary>A MAP0 form whose script section (two scripts) sits behind the cell table.</summary>
     private static byte[] MapWithScripts()
     {

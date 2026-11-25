@@ -28,6 +28,7 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
     private volatile int _generation;
     private ModelViewSettings _settings;
     private CitySpawnDisplay _spawnDisplay;
+    private byte? _spawnMissionProgress;
     private (int Column, int Row)? _lastCell;
     private volatile int[] _wanted = [];
     private volatile HashSet<int> _interest = [];
@@ -129,6 +130,24 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
     [ObservableProperty]
     private bool _showSpawnLabels;
 
+    [ObservableProperty]
+    private bool _filterByMissionProgress;
+
+    [ObservableProperty]
+    private decimal? _missionProgress = 0;
+
+    private byte? ActiveMissionProgress => FilterByMissionProgress
+        ? (byte)Math.Clamp(MissionProgress ?? 0, 0, 255)
+        : null;
+
+    partial void OnFilterByMissionProgressChanged(bool value) => RefreshSpawnDisplay();
+
+    partial void OnMissionProgressChanged(decimal? value)
+    {
+        if (FilterByMissionProgress)
+            RefreshSpawnDisplay();
+    }
+
     internal IEnumerable<(Vector3 Position, string Caption)> SpawnLabels()
     {
         if (_model is not { } model || Scene is not { } scene)
@@ -140,7 +159,7 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
             if (instance.Piece.Mesh is null)
                 continue;
 
-            foreach (var spawn in model.Spawns(instance.Piece.TileId))
+            foreach (var spawn in model.Spawns(instance.Piece.TileId, ActiveMissionProgress))
             {
                 if ((display & spawn.Kind) == 0)
                     continue;
@@ -219,7 +238,7 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
             int y = (p.Row - _mapMinRow) * MapPixelsPerPiece;
             for (var row = 0; row < MapPixelsPerPiece; row++)
                 pixels.AsSpan((y + row) * width + x, MapPixelsPerPiece).Fill(0xFF7C9CBCu);
-            foreach (var spawn in model.Spawns(p.TileId))
+            foreach (var spawn in model.Spawns(p.TileId, ActiveMissionProgress))
             {
                 if ((display & spawn.Kind) == 0)
                     continue;
@@ -338,6 +357,7 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
             _generation++;
             _settings = SettingsOf(Options);
             _spawnDisplay = VisibleSpawns;
+            _spawnMissionProgress = ActiveMissionProgress;
             foreach (var piece in model.Pieces.Values)
                 piece.Mesh = null;
             _failed.Clear();
@@ -445,6 +465,7 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
                 int generation;
                 ModelViewSettings settings;
                 CitySpawnDisplay spawnDisplay;
+                byte? missionProgress;
                 lock (_loaderGate)
                 {
                     batch = _wanted;
@@ -454,6 +475,7 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
                     generation = _generation;
                     settings = _settings;
                     spawnDisplay = _spawnDisplay;
+                    missionProgress = _spawnMissionProgress;
                 }
                 var model = _model!;
                 Parallel.ForEach(
@@ -463,7 +485,7 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
                     {
                         if (generation != _generation || !_interest.Contains(id))
                             return;
-                        var mesh = model.BuildMesh(id, settings, spawnDisplay);
+                        var mesh = model.BuildMesh(id, settings, spawnDisplay, missionProgress);
                         lock (_loaderGate)
                         {
                             if (generation != _generation)
@@ -524,7 +546,7 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
                  enemies + pickups +
                  (built < instances.Count ? " · loading…" : "");
 
-        int CountSpawns(CitySpawnDisplay kind) => instances.Sum(i => _model.Spawns(i.Piece.TileId).Count(s => s.Kind == kind));
+        int CountSpawns(CitySpawnDisplay kind) => instances.Sum(i => _model.Spawns(i.Piece.TileId, ActiveMissionProgress).Count(s => s.Kind == kind));
     }
 
     public void Dispose()

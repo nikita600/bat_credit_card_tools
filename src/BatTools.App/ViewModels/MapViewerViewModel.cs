@@ -30,6 +30,7 @@ public sealed partial class MapViewerViewModel : ViewerViewModel, IDisposable
     private readonly Dictionary<string, SpriteAtlas> _spawnAtlases = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly FrameRenderer _frames;
+    private readonly LocalisedText? _pickupNames;
 
     public MapViewerViewModel(TreeNodeViewModel node, MapPiece map, int fileSize, ViewOptions options, MapTextureSet? textures = null,
         IReadOnlyDictionary<string, MapSpawnModels>? spawnModels = null, LocalisedText? pickupNames = null)
@@ -38,6 +39,7 @@ public sealed partial class MapViewerViewModel : ViewerViewModel, IDisposable
         Options = options;
         Options.PropertyChanged += OnOptionsChanged;
         _map = map;
+        _pickupNames = pickupNames;
         Spawns = ReadSpawns(map, pickupNames);
         _textures = textures;
         _spawnModels = spawnModels;
@@ -249,6 +251,29 @@ public sealed partial class MapViewerViewModel : ViewerViewModel, IDisposable
     private SpawnItem? _selectedSpawn;
 
     [ObservableProperty]
+    private int _mapTabIndex;
+
+    public sealed record ReferenceLink(string Text, IRelayCommand Follow);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPickupScriptLinks))]
+    private IReadOnlyList<ReferenceLink> _pickupScriptLinks = [];
+
+    public bool HasPickupScriptLinks => PickupScriptLinks.Count > 0;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasScriptPickupLinks))]
+    private IReadOnlyList<ReferenceLink> _scriptPickupLinks = [];
+
+    public bool HasScriptPickupLinks => ScriptPickupLinks.Count > 0;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasScriptRewards))]
+    private string _scriptRewards = "";
+
+    public bool HasScriptRewards => ScriptRewards.Length > 0;
+
+    [ObservableProperty]
     private bool _showEnemies = true;
 
     [ObservableProperty]
@@ -257,7 +282,42 @@ public sealed partial class MapViewerViewModel : ViewerViewModel, IDisposable
     [ObservableProperty]
     private bool _showSpawnModels = true;
 
-    partial void OnSelectedSpawnChanged(SpawnItem? value) => Render3D();
+    partial void OnSelectedSpawnChanged(SpawnItem? value)
+    {
+        PickupScriptLinks = value is { IsEnemy: false } spawn ? FindPickupScriptLinks(spawn.Index - _map.Enemies) : [];
+        Render3D();
+    }
+
+    private IReadOnlyList<ReferenceLink> FindPickupScriptLinks(int pickupIndex)
+    {
+        var links = new List<ReferenceLink>();
+        var pickup = _map.PickupTable[pickupIndex];
+        if (pickup.CollectionScript is { } onCollect && onCollect < AllScripts.Count &&
+            AllScripts[onCollect] is { Script.Commands.Count: > 0 } collection)
+            links.Add(new ReferenceLink($"On collection → {collection.Title}", new RelayCommand(() => FollowScript(collection))));
+
+        foreach (var script in AllScripts)
+        for (var line = 0; line < script.Script.Commands.Count; line++)
+        {
+            var command = script.Script.Commands[line];
+            if (MapScriptDisassembler.PickupRecordIndex(command) == pickupIndex)
+                links.Add(new ReferenceLink($"{script.Title}, line {line} · {MapScriptDisassembler.Describe(command)}",
+                    new RelayCommand(() => FollowScript(script))));
+        }
+        return links;
+    }
+
+    private void FollowScript(ScriptItem script)
+    {
+        SelectedScript = script;
+        MapTabIndex = 2;
+    }
+
+    private void FollowPickup(SpawnItem spawn)
+    {
+        SelectedSpawn = spawn;
+        MapTabIndex = 0;
+    }
     partial void OnShowEnemiesChanged(bool value) => Render3D();
     partial void OnShowPickupsChanged(bool value) => Render3D();
     partial void OnShowSpawnModelsChanged(bool value) => Render3D();
@@ -272,7 +332,7 @@ public sealed partial class MapViewerViewModel : ViewerViewModel, IDisposable
         {
             var (name, effect) = PickupDescription.Describe(pickup, pickupNames);
             spawns.Add(new SpawnItem(spawns.Count, false, $"Pickup #{pickup.Index} ? {name}",
-                $"{effect} ? {PickupDescription.SpawnStatus(pickup)} ? Kind 0x{pickup.Kind:X2} ? Model {pickup.Model} ? Amount {pickup.Amount}",
+                $"{effect} ? {PickupDescription.SpawnStatus(pickup)} ? {PickupDescription.Behaviour(pickup)} ? Kind 0x{pickup.Kind:X2} ? Model {pickup.Model} ? Amount {pickup.Amount}",
                 map.SpawnPosition(pickup)));
         }
         return spawns;
@@ -404,11 +464,38 @@ public sealed partial class MapViewerViewModel : ViewerViewModel, IDisposable
 
     partial void OnSelectedScriptChanged(ScriptItem? value)
     {
+        var links = new List<ReferenceLink>();
+        var rewards = new List<string>();
         if (value is null)
         {
             ScriptListing = "";
+            ScriptPickupLinks = links;
+            ScriptRewards = "";
             return;
         }
+        foreach (var pickup in _map.PickupTable)
+        {
+            if (pickup.CollectionScript != value.Script.Index || value.Script.Commands.Count == 0)
+                continue;
+            var spawn = Spawns[_map.Enemies + pickup.Index];
+            links.Add(new ReferenceLink($"Started on collection of {spawn.Title}", new RelayCommand(() => FollowPickup(spawn))));
+        }
+        for (var line = 0; line < value.Script.Commands.Count; line++)
+        {
+            var command = value.Script.Commands[line];
+            if (MapScriptDisassembler.PickupRecordIndex(command) is { } index && index < _map.Pickups)
+            {
+                var spawn = Spawns[_map.Enemies + index];
+                links.Add(new ReferenceLink($"Line {line} → {spawn.Title}", new RelayCommand(() => FollowPickup(spawn))));
+            }
+            if (command.Opcode == 0x7D)
+            {
+                var (name, effect) = PickupDescription.Describe(command.A, command.B, _pickupNames);
+                rewards.Add($"Line {line} · Direct reward: {name} · {effect}");
+            }
+        }
+        ScriptPickupLinks = links;
+        ScriptRewards = string.Join('\n', rewards);
         var text = new StringBuilder();
         text.AppendLine($"Script {value.Script.Index}: {value.Script.Commands.Count} commands");
         text.AppendLine("'>' marks a line that a goto line jumps to; line numbers count from 0.");

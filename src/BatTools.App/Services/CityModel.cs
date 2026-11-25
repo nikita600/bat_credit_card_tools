@@ -24,6 +24,9 @@ public enum CitySpawnDisplay
 /// <summary>A spawn in the local coordinates of its map piece.</summary>
 public readonly record struct CitySpawn(CitySpawnDisplay Kind, ModelMarker Marker, ModelPart? Model, string Caption)
 {
+    public bool InitiallyPresent { get; init; } = true;
+    public SpawnProgressWindow? ProgressWindow { get; init; }
+
     public Vector3 LabelPosition { get; } = FindLabelPosition(Marker, Model);
 
     private static Vector3 FindLabelPosition(ModelMarker marker, ModelPart? model)
@@ -101,7 +104,16 @@ public sealed class CityModel
 
     public Vector2 FogRange { get; }
 
-    public IReadOnlyList<CitySpawn> Spawns(int tileId) => _spawns.TryGetValue(tileId, out var spawns) ? spawns : [];
+    public IEnumerable<CitySpawn> Spawns(int tileId, byte? missionProgress)
+    {
+        if (!_spawns.TryGetValue(tileId, out var spawns))
+            yield break;
+
+        foreach (var spawn in spawns)
+            if (missionProgress is not { } progress ||
+                (spawn.InitiallyPresent && (spawn.ProgressWindow?.Contains(progress) ?? true)))
+                yield return spawn;
+    }
 
     /// <summary>
     /// Opens the district whose <c>CMAP</c> is at <paramref name="gridPath"/> (<c>SECT1/E1.MCD/CMAP</c>); null with a <paramref name="reason"/>
@@ -306,14 +318,22 @@ public sealed class CityModel
                     var (name, effect) = PickupDescription.Describe(pickup, pickupNames);
                     spawns.Add(new CitySpawn(CitySpawnDisplay.Pickups, new ModelMarker(position, 0xFF4BE0B6),
                         models.Place(piece, pickup, position, source),
-                        $"{name} ? #{pickup.Index} ? 0x{pickup.Kind:X2}\n{effect} ? {PickupDescription.SpawnStatus(pickup)}"));
+                        $"{name} ? #{pickup.Index} ? 0x{pickup.Kind:X2}\n{effect} ? {PickupDescription.SpawnStatus(pickup)}")
+                    {
+                        InitiallyPresent = pickup.Enabled && pickup.Behaviour != 2,
+                        ProgressWindow = pickup.ProgressWindow,
+                    });
                 }
             foreach (var enemy in piece.EnemyTable)
                 if (piece.SpawnPosition(enemy) is { } position)
                     spawns.Add(new CitySpawn(CitySpawnDisplay.Enemies, new ModelMarker(position, 0xFFFF6868),
                         models.Place(piece, enemy, position, source),
                         $"Enemy #{enemy.Index} · type 0x{enemy.Type:X} · model 0x{enemy.Model:X}\n" +
-                        $"Power 0x{enemy.Power:X2} · flags 0x{enemy.Flags:X4}"));
+                        $"Power 0x{enemy.Power:X2} · flags 0x{enemy.Flags:X4}")
+                    {
+                        InitiallyPresent = enemy.Enabled,
+                        ProgressWindow = enemy.ProgressWindow,
+                    });
             foreach (var item in piece.ObjectTable)
             {
                 if ((!item.InitiallyPowered && !item.CreatedAtLowPower) ||
@@ -324,7 +344,10 @@ public sealed class CityModel
                 var description = item.Model is { } number ? $"model {number}" : "procedural object";
                 spawns.Add(new CitySpawn(CitySpawnDisplay.Objects, new ModelMarker(position, 0xFFFFC46B), part,
                     $"Object #{item.Index} · kind 0x{item.Kind:X2} · {description}\n" +
-                    $"Behaviour {item.Behaviour} · power 0x{item.Power:X2} · HP {item.Energy}"));
+                    $"Behaviour {item.Behaviour} · power 0x{item.Power:X2} · HP {item.Energy}")
+                {
+                    ProgressWindow = item.ProgressWindow,
+                });
             }
             foreach (var lift in piece.LiftTable)
             {
@@ -349,7 +372,7 @@ public sealed class CityModel
     /// <summary>Builds the mesh of one piece for the given display settings (solid / edges / textured / culling / undrawn); null when the piece cannot be read.</summary>
     public ModelScene? BuildMesh(int tileId, ModelViewSettings settings,
         CitySpawnDisplay display = CitySpawnDisplay.Enemies | CitySpawnDisplay.Pickups | CitySpawnDisplay.Models |
-            CitySpawnDisplay.Objects | CitySpawnDisplay.Lifts)
+            CitySpawnDisplay.Objects | CitySpawnDisplay.Lifts, byte? missionProgress = null)
     {
         if (_chunks.Read(tileId) is not { } piece)
             return null;
@@ -357,15 +380,15 @@ public sealed class CityModel
         var keys = piece.TextureKeys;
         IReadOnlyList<SpriteTexture?> Table(int k) => SpritesOf(_pages, keys[k]) ?? [];
         var textures = new ModelTextures(Table(0), _uvFlags, Enumerable.Range(1, 5).Select(Table).ToList());
-        var overlay = BuildSpawnOverlay(Spawns(tileId), display);
+        var overlay = BuildSpawnOverlay(Spawns(tileId, missionProgress), display);
         var mesh = new ModelSceneBuilder().Build(piece.MeshVertices, piece.ResolvedPrimitives(_handlerFlags), settings, textures, overlay, Atlas, piece);
         mesh.Trim();
         return mesh;
     }
 
-    private static ModelOverlay? BuildSpawnOverlay(IReadOnlyList<CitySpawn> spawns, CitySpawnDisplay display)
+    private static ModelOverlay? BuildSpawnOverlay(IEnumerable<CitySpawn> spawns, CitySpawnDisplay display)
     {
-        if (spawns.Count == 0 || (display & ~CitySpawnDisplay.Models) == 0)
+        if ((display & ~CitySpawnDisplay.Models) == 0)
             return null;
         var parts = new List<ModelPart>();
         var markers = new List<ModelMarker>();
@@ -378,7 +401,7 @@ public sealed class CityModel
             else
                 markers.Add(spawn.Marker);
         }
-        return new ModelOverlay(Parts: parts, Markers: markers);
+        return parts.Count + markers.Count == 0 ? null : new ModelOverlay(Parts: parts, Markers: markers);
     }
 
     /// <summary>World position of the middle of a piece, in units, with the grid origin at the corner of cell (0, 0).</summary>

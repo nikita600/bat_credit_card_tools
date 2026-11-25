@@ -2,6 +2,12 @@ using System.Buffers.Binary;
 
 namespace BatTools.Formats.Maps;
 
+/// <summary>The inclusive range used by IsInMissionProgressWindow.</summary>
+public readonly record struct SpawnProgressWindow(byte Start, ushort Length)
+{
+    public bool Contains(byte progress) => progress >= Start && progress <= Start + Length;
+}
+
 /// <summary>An enemy entry of MAP0. The index is the enemy number used in map scripts.</summary>
 public sealed class MapEnemy(int index, ReadOnlyMemory<byte> raw)
 {
@@ -17,6 +23,7 @@ public sealed class MapEnemy(int index, ReadOnlyMemory<byte> raw)
     public ushort Flags => BinaryPrimitives.ReadUInt16LittleEndian(Raw.Span[0x16..]);
     public ushort Type => BinaryPrimitives.ReadUInt16LittleEndian(Raw.Span[0x1A..]);
     public bool Enabled => Power >= 0x80 || (Flags & 4) != 0;
+    public SpawnProgressWindow ProgressWindow => new(Raw.Span[0x0B], BinaryPrimitives.ReadUInt16LittleEndian(Raw.Span[0x1C..]));
 }
 
 /// <summary>A pickup entry of MAP0. The index is the pickup number used in map scripts.</summary>
@@ -31,11 +38,13 @@ public sealed class MapPickup(int index, ReadOnlyMemory<byte> raw)
     public byte Behaviour => Raw.Span[9];
     public byte Power => Raw.Span[0x0A];
     public byte Flags => Raw.Span[0x0B];
+    public int? CollectionScript => Raw.Span[0x0C] == 0xFF ? null : Raw.Span[0x0C];
     public byte Kind => Raw.Span[0x0F];
     public ushort Model => BinaryPrimitives.ReadUInt16LittleEndian(Raw.Span[0x10..]);
     public ushort Amount => BinaryPrimitives.ReadUInt16LittleEndian(Raw.Span[0x12..]);
     public bool Enabled => Power >= 0x80;
     public bool UnderCeiling => (Flags & 0x40) != 0;
+    public SpawnProgressWindow ProgressWindow => new(Raw.Span[0x0D], Raw.Span[0x0E]);
 }
 
 /// <summary>A scripted 3D object record in MAP0.</summary>
@@ -56,6 +65,7 @@ public sealed class MapObject(int index, ReadOnlyMemory<byte> raw)
     public byte Power => Raw.Span[19];
     public bool InitiallyPowered => Power >= 0x80;
     public bool CreatedAtLowPower => (Flags & 4) != 0;
+    public SpawnProgressWindow? ProgressWindow => Kind is 0x59 or 0x65 or 0x68 ? null : new(Raw.Span[0x14], Raw.Span[0x0B]);
     public ushort Energy => BinaryPrimitives.ReadUInt16LittleEndian(Raw.Span[22..]);
     public int? Model => Kind switch
     {

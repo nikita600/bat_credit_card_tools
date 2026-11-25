@@ -140,6 +140,10 @@ public static class MapScriptDisassembler
     /// <summary>True when the interpreter has a real handler for the opcode (the others are the "illegal" stub or out of range).</summary>
     public static bool IsKnown(byte opcode) => opcode < OpcodeCount && Templates[opcode] is not null;
 
+    /// <summary>The local pickup record named by a command, if any. Give pickup uses a collection kind instead.</summary>
+    public static int? PickupRecordIndex(ScriptCommand command) =>
+        command.Opcode is >= 0x0A and <= 0x0F ? command.A : null;
+
     /// <summary>
     /// The script operator of the compare commands (<c>func_800A0BE0</c>): 0 =, 1 &lt;&gt;, 2 &gt;, 3 &lt; (left operand against right);
     /// any other value never holds.

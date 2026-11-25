@@ -30,9 +30,11 @@ internal static class PickupDescription
     }
 
     // OVL2 ApplyPickupToPlayer: the game can substitute a different kind at spawn.
-    public static (string Name, string Effect) Describe(MapPickup pickup, LocalisedText? names = null)
+    public static (string Name, string Effect) Describe(MapPickup pickup, LocalisedText? names = null) =>
+        Describe(pickup.Kind, pickup.Amount, names);
+
+    public static (string Name, string Effect) Describe(byte kind, ushort amount, LocalisedText? names)
     {
-        var amount = pickup.Amount;
         string? ReadName(int index) => names is not null && (uint)index < names.Strings.Count
             ? LocalisedText.Display(names.Strings[index])
             : null;
@@ -56,21 +58,21 @@ internal static class PickupDescription
             _ => -1,
         }) ?? $"Secondary item slot {slot}";
 
-        return pickup.Kind switch
+        return kind switch
         {
             0x00 => ("Health", $"Restores up to {(amount == 10 ? 20 : amount)} HP"),
-            >= 0x01 and <= 0x03 => ($"{Ability(pickup.Kind)} upgrade", $"+{amount} to the base level, capped at 100"),
-            >= 0x04 and <= 0x06 => ($"{Ability(pickup.Kind - 3)} boost", $"+{amount}% of the base level, capped at 150"),
+            >= 0x01 and <= 0x03 => ($"{Ability(kind)} upgrade", $"+{amount} to the base level, capped at 100"),
+            >= 0x04 and <= 0x06 => ($"{Ability(kind - 3)} boost", $"+{amount}% of the base level, capped at 150"),
             0x07 => ("Power cell", $"+{amount * 60} ticks to the power timer, capped at 360"),
             0x08 => ("Extra life", $"+{amount} spare lives, capped at 6"),
             0x09 => ("Full restore", "Sets health to 150 and resets temporary boosts"),
             0x0A => ("Full boost", "Sets health and all three boosted abilities to 150"),
             0x0B => ("Vehicle shield reserve", "+1 shield charge, capped at 6"),
             0x0C => ("Special gadget", "Can always be collected"),
-            >= 0x10 and <= 0x1F or 0x22 or 0x24 or 0x25 => (Gadget(pickup.Kind - 0x10), $"+{amount} to its inventory count"),
+            >= 0x10 and <= 0x1F or 0x22 or 0x24 or 0x25 => (Gadget(kind - 0x10), $"+{amount} to its inventory count"),
             0x20 => ("Character gadget", $"+{amount}: {Gadget(8)} / {Gadget(12)} / {Gadget(10)}"),
             0x21 => ("Character gadget", $"+{amount}: {Gadget(9)} / {Gadget(13)} / {Gadget(11)}"),
-            0x30 or 0x31 or >= 0x33 and <= 0x38 => (Secondary(pickup.Kind - 0x30), $"+{amount} to its inventory count"),
+            0x30 or 0x31 or >= 0x33 and <= 0x38 => (Secondary(kind - 0x30), $"+{amount} to its inventory count"),
             0x39 => ("Character secondary item", $"+{amount}: {Secondary(5)} / {Secondary(7)} / {Secondary(6)}"),
             0x50 => ("Clue", "Checks for available type 2 and 3 clue events"),
             0x51 => ("Clue", "Triggers a type 1 clue for this slot"),
@@ -82,9 +84,18 @@ internal static class PickupDescription
             0x57 => ("Clue", "Triggers a type 1 clue marker"),
             0x58 => ("Clue", "Triggers a random type 0 clue"),
             0x59 => ("Clue", "Triggers the next type 0 clue"),
-            _ => ($"Pickup (0x{pickup.Kind:X2})", "No known built-in collection effect"),
+            _ => ($"Pickup (0x{kind:X2})", "No known built-in collection effect"),
         };
     }
+
+    public static string Behaviour(MapPickup pickup) => pickup.Behaviour switch
+    {
+        0 => "Rests in place",
+        1 => "Floats and spins",
+        2 => "Deferred vehicle drop",
+        3 => "Falls, then floats",
+        _ => $"Behaviour 0x{pickup.Behaviour:X2}",
+    };
 
     public static string SpawnStatus(MapPickup pickup) => pickup.Behaviour switch
     {
