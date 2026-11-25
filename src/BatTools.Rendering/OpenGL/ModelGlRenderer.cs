@@ -43,6 +43,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
     // so it is flat per triangle), turned away from the viewer and into screen space: the software renderer's Shade().
     private const string FillFragmentShader = """
         uniform sampler2D uAtlas;
+        uniform vec2 uFogRange;
         uniform mat3 uRot;
         uniform vec3 uViewDir;
         uniform vec3 uEye;
@@ -79,6 +80,13 @@ public sealed unsafe class ModelGlRenderer : IDisposable
                 colour = min(texelColour.rgb * (0.6 + 0.4 * level), vec3(1.0));
             } else {
                 colour = min(vColour.rgb * (0.45 + 0.55 * level), vec3(1.0));
+            }
+            if (uFogRange.y > uFogRange.x) {
+                float depth = dot(vModel - uEye, uViewDir);
+                // GTE depth cue interpolates in reciprocal camera depth.
+                float fog = (1.0 - uFogRange.x / max(depth, uFogRange.x))
+                    / (1.0 - uFogRange.x / uFogRange.y);
+                colour *= 1.0 - clamp(fog, 0.0, 1.0);
             }
             fragColour = vec4(colour, 1.0);
         }
@@ -148,7 +156,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         _es = es;
         Info = $"{gl.GetStringS(StringName.Renderer)} · {gl.GetStringS(StringName.Version)}";
 
-        _fill = new Program(gl, es, FillVertexShader, FillFragmentShader, "uClip", "uRot", "uAtlas", "uViewDir", "uEye", "uPersp", "uOffset");
+        _fill = new Program(gl, es, FillVertexShader, FillFragmentShader, "uClip", "uRot", "uAtlas", "uFogRange", "uViewDir", "uEye", "uPersp", "uOffset");
         _edge = new Program(gl, es, EdgeVertexShader, EdgeFragmentShader, "uClip", "uViewDir", "uEye", "uPersp", "uBias", "uCull", "uOffset");
         _colour = new Program(gl, es, ColourVertexShader, ColourFragmentShader, "uClip", "uPointSize", "uOffset");
 
@@ -209,6 +217,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         if (scene.FillCount > 0)
         {
             gl.UseProgram(_fill.Id);
+            gl.Uniform2(_fill.Uniform("uFogRange"), 0f, 0f);
             gl.UniformMatrix4(_fill.Uniform("uClip"), false, clip);
             gl.UniformMatrix3(_fill.Uniform("uRot"), false, rotation);
             gl.Uniform3(_fill.Uniform("uViewDir"), camera.ViewDirection.X, camera.ViewDirection.Y, camera.ViewDirection.Z);
@@ -357,10 +366,12 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         var clip = camera.Clip;
         var persp = camera.Perspective ? 1f : 0f;
         var settings = city.Settings;
+        var fog = camera.Perspective ? city.FogRange : Vector2.Zero;
 
         gl.UseProgram(_fill.Id);
         gl.UniformMatrix4(_fill.Uniform("uClip"), false, clip);
         gl.UniformMatrix3(_fill.Uniform("uRot"), false, camera.Rotation);
+        gl.Uniform2(_fill.Uniform("uFogRange"), fog.X, fog.Y);
         gl.Uniform3(_fill.Uniform("uViewDir"), camera.ViewDirection.X, camera.ViewDirection.Y, camera.ViewDirection.Z);
         gl.Uniform3(_fill.Uniform("uEye"), camera.Eye.X, camera.Eye.Y, camera.Eye.Z);
         gl.Uniform1(_fill.Uniform("uPersp"), persp);

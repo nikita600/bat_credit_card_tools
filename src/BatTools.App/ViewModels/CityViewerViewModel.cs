@@ -92,6 +92,20 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
     [ObservableProperty]
     private bool _showSpawnModels = true;
 
+    [ObservableProperty]
+    private bool _showGameFog;
+
+    public bool HasGameFog => _model?.FogRange.Y > 0;
+
+    partial void OnShowGameFogChanged(bool value)
+    {
+        if (Scene is not { } scene || _model is not { } model)
+            return;
+
+        scene.FogRange = value ? model.FogRange : Vector2.Zero;
+        SceneStamp++;
+    }
+
     private CitySpawnDisplay VisibleSpawns =>
         (ShowEnemies ? CitySpawnDisplay.Enemies : 0) |
         (ShowPickups ? CitySpawnDisplay.Pickups : 0) |
@@ -276,7 +290,12 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
                 piece.Mesh = null;
             _failed.Clear();
         }
-        Scene = new CityScene { Atlas = model.Atlas, Settings = _settings, Generation = _generation };
+        Scene = new CityScene
+        {
+            Atlas = model.Atlas, Settings = _settings, Generation = _generation,
+            FogRange = ShowGameFog ? model.FogRange : Vector2.Zero,
+        };
+        OnPropertyChanged(nameof(HasGameFog));
         _lastCell = null;
     }
 

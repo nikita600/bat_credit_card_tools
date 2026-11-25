@@ -44,7 +44,7 @@ public sealed class CityModel
 
     private CityModel(ChunkArchives chunks, Dictionary<string, TilePageSprites> pages, SpriteAtlas atlas,
         IReadOnlyList<PlacedPiece> placements, IReadOnlyDictionary<int, CityPiece> pieces, IReadOnlyDictionary<int, CitySpawn[]> spawns,
-        ExeInfo? exe, string description)
+        ExeInfo? exe, LevelRecord? level, string description)
     {
         _chunks = chunks;
         _pages = pages;
@@ -53,6 +53,8 @@ public sealed class CityModel
         Placements = placements;
         Pieces = pieces;
         Description = description;
+        if (level is not null && level.FogFar > level.FogNear && level.FogNear > 0)
+            FogRange = new Vector2(level.FogNear, level.FogFar);
         (_uvFlags, _handlerFlags) = MapTextureLoader.FlagsOf(exe);
     }
 
@@ -67,6 +69,8 @@ public sealed class CityModel
 
     /// <summary>What was found, for the status line.</summary>
     public string Description { get; }
+
+    public Vector2 FogRange { get; }
 
     public IReadOnlyList<CitySpawn> Spawns(int tileId) => _spawns.TryGetValue(tileId, out var spawns) ? spawns : [];
 
@@ -157,7 +161,7 @@ public sealed class CityModel
                           $"{pages.Count} tile pages, atlas {atlas.Width} x {atlas.Height}" +
                           (missing > 0 ? $", {missing} cells name a piece that is not in the chunk archive" : "") +
                           (pages.Count == 0 ? $" · no tile pages: flat shading" : tilePages.Note);
-        return new CityModel(chunks, pages, atlas, placements, pieces, spawns, exe, description);
+        return new CityModel(chunks, pages, atlas, placements, pieces, spawns, exe, level, description);
     }
 
     public static DistrictTilePages ReadTexturePages(IGameFiles files, string gridPath, ExeInfo? exe)
