@@ -204,6 +204,43 @@ public sealed class MapPiece
     /// <summary>Body relative offset of the light records (<c>H+0x3C</c>), where the script section ends.</summary>
     public long LightsOffset => U32(0x3C);
 
+    /// <summary>Initial light colours, packed as RGB with a tint flag in the high byte.</summary>
+    public uint[] ReadInitialLightColours()
+    {
+        const int size = 20;
+        var offset = HeaderSize + LightsOffset;
+        if (offset + Lights * size > ChunkSize)
+            return [];
+
+        var result = new uint[Lights];
+        for (var i = 0; i < result.Length; i++)
+        {
+            var record = _source.AsSpan(_chunkStart + (int)offset + i * size, size);
+            var mode = record[16] & 0x7F;
+            var powered = BinaryPrimitives.ReadUInt16LittleEndian(record[18..]) >= 0x80;
+            // Initial SwitchOnMapLight / SwitchOffMapLight state before the first frame update.
+            var useA = powered
+                ? mode == 6 || (mode == 0 || mode == 7) && BinaryPrimitives.ReadInt16LittleEndian(record[12..]) != 0
+                : mode < 8 && (mode != 0 || BinaryPrimitives.ReadInt16LittleEndian(record[10..]) == 0);
+            var at = useA ? 0 : 4;
+            var tint = (record[17] & (useA ? 0x40 : 0x80)) != 0;
+            result[i] = (uint)(record[at] | record[at + 1] << 8 | record[at + 2] << 16) |
+                (tint ? 0xFF000000u : 0u);
+        }
+        return result;
+    }
+
+    /// <summary>One byte per command vertex in each indexed Gouraud colour record.</summary>
+    public ReadOnlyMemory<byte> ColourQuadIndices
+    {
+        get
+        {
+            var offset = HeaderSize + (long)U32(0x44);
+            var size = ColourQuads * 4;
+            return offset + size <= ChunkSize ? _source.AsMemory(_chunkStart + (int)offset, size) : default;
+        }
+    }
+
     /// <summary>Length of the body copied by the loader.</summary>
     public long BodyLength => U32(0x48);
 

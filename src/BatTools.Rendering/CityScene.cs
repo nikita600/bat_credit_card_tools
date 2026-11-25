@@ -18,7 +18,11 @@ public sealed class CityPiece(int tileId)
 }
 
 /// <summary>A piece drawn at <paramref name="Offset"/> (world position of its middle).</summary>
-public readonly record struct CityInstance(CityPiece Piece, Vector3 Offset);
+public readonly record struct CityInstance(CityPiece Piece, Vector3 Offset)
+{
+    /// <summary>The cell's RGB colour from TINT, in the original byte range.</summary>
+    public Vector3 Tint { get; init; } = new(128);
+}
 
 /// <summary>
 /// What the GPU draws for a city: the instances in range, the one atlas all pieces share and the framing extents. The instance list is

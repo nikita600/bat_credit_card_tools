@@ -23,6 +23,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         layout(location = 4) in float aMode;
         uniform mat4 uClip;
         uniform vec3 uOffset;
+        uniform vec3 uMapTint;
         out vec3 vModel;
         out vec2 vUv;
         out vec4 vColour;
@@ -33,6 +34,8 @@ public sealed unsafe class ModelGlRenderer : IDisposable
             vModel = world;
             vUv = aUv;
             vColour = aColour;
+            if (aMode > 2.5 && aColour.a > 0.5)
+                vColour.rgb = floor((round(aColour.rgb * 255.0) + uMapTint) * 0.5) / 255.0;
             vRect = aRect;
             vMode = aMode;
             gl_Position = uClip * vec4(world, 1.0);
@@ -72,12 +75,15 @@ public sealed unsafe class ModelGlRenderer : IDisposable
             vec3 colour;
             if (vMode < 0.5) {
                 colour = vec3(floor(level * 230.0) / 255.0);
-            } else if (vMode < 1.5) {
+            } else if (vMode < 1.5 || vMode > 3.5) {
                 ivec2 size = ivec2(vRect.zw);
                 ivec2 texel = clamp(ivec2(vUv * vRect.zw), ivec2(0), size - 1);
                 vec4 texelColour = texelFetch(uAtlas, ivec2(vRect.xy) + texel, 0);
                 if (texelColour.a == 0.0) discard;
-                colour = min(texelColour.rgb * (0.6 + 0.4 * level), vec3(1.0));
+                vec3 modulation = vMode > 3.5 ? vColour.rgb * (255.0 / 128.0) : vec3(0.6 + 0.4 * level);
+                colour = min(texelColour.rgb * modulation, vec3(1.0));
+            } else if (vMode > 2.5) {
+                colour = vColour.rgb;
             } else {
                 colour = min(vColour.rgb * (0.45 + 0.55 * level), vec3(1.0));
             }
@@ -181,7 +187,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         _es = es;
         Info = $"{gl.GetStringS(StringName.Renderer)} · {gl.GetStringS(StringName.Version)}";
 
-        _fill = new Program(gl, es, FillVertexShader, FillFragmentShader, "uClip", "uRot", "uAtlas", "uFogRange", "uViewDir", "uEye", "uPersp", "uOffset");
+        _fill = new Program(gl, es, FillVertexShader, FillFragmentShader, "uMapTint", "uClip", "uRot", "uAtlas", "uFogRange", "uViewDir", "uEye", "uPersp", "uOffset");
         _edge = new Program(gl, es, EdgeVertexShader, EdgeFragmentShader, "uClip", "uViewDir", "uEye", "uPersp", "uBias", "uCull", "uOffset");
         _colour = new Program(gl, es, ColourVertexShader, ColourFragmentShader, "uClip", "uPointSize", "uOffset");
 
@@ -372,7 +378,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
         }
 
         var instances = city.Instances;
-        var ready = new List<(GpuPiece Gpu, Vector3 Offset)>(instances.Count);
+        var ready = new List<(GpuPiece Gpu, Vector3 Offset, Vector3 Tint)>(instances.Count);
         var budget = MaxUploadsPerFrame;
         CityUploadsPending = false;
         foreach (var instance in instances)
@@ -388,7 +394,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
                 }
                 gpu = _pieces[mesh] = GpuPiece.Create(gl, mesh);
             }
-            ready.Add((gpu, instance.Offset - camera.Origin));
+            ready.Add((gpu, instance.Offset - camera.Origin, instance.Tint));
         }
         if (_pieces.Count > instances.Count + 256)
             DropUnused(instances);
@@ -425,11 +431,13 @@ public sealed unsafe class ModelGlRenderer : IDisposable
             gl.PolygonOffset(1f, 1f);
         }
         var offsetLocation = _fill.Uniform("uOffset");
-        foreach (var (gpu, at) in ready)
+        var tintLocation = _fill.Uniform("uMapTint");
+        foreach (var (gpu, at, tint) in ready)
         {
             if (gpu.FillCount == 0)
                 continue;
             gl.Uniform3(offsetLocation, at.X, at.Y, at.Z);
+            gl.Uniform3(tintLocation, tint.X, tint.Y, tint.Z);
             gl.BindVertexArray(gpu.Fill.Vao);
             gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)gpu.FillCount);
         }
@@ -451,7 +459,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
             else
                 gl.Disable(EnableCap.DepthTest);
             var edgeOffset = _edge.Uniform("uOffset");
-            foreach (var (gpu, at) in ready)
+            foreach (var (gpu, at, _) in ready)
             {
                 if (gpu.EdgeCount == 0)
                     continue;
@@ -470,7 +478,7 @@ public sealed unsafe class ModelGlRenderer : IDisposable
             gl.UniformMatrix4(_colour.Uniform("uClip"), false, clip);
             gl.Uniform1(_colour.Uniform("uPointSize"), 9f);
             var markerOffset = _colour.Uniform("uOffset");
-            foreach (var (gpu, at) in ready)
+            foreach (var (gpu, at, _) in ready)
             {
                 if (gpu.Markers is not { } markers)
                     continue;

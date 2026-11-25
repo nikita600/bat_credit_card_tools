@@ -361,7 +361,7 @@ public sealed partial class CityViewerViewModel : ViewerViewModel, IDisposable
             var dz = offset.Z - camera.Z;
             var distance = dx * dx + dz * dz;
             if (distance <= limitSquared && _model.Pieces.TryGetValue(placed.TileId, out var piece))
-                visible.Add((new CityInstance(piece, offset), distance));
+                visible.Add((new CityInstance(piece, offset) { Tint = _model.TintOf(placed) }, distance));
         }
         visible.Sort((a, b) => a.Distance.CompareTo(b.Distance));
         scene.Instances = visible.Select(v => v.Instance).ToArray();

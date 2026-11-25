@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using BatTools.Formats.Maps;
 using BatTools.Formats.Models;
 
 namespace BatTools.Rendering;
@@ -15,6 +16,8 @@ public static class FillMode
 
     /// <summary>The interpolated vertex colour, lit (skin weights).</summary>
     public const float VertexColour = 2;
+    public const float MapColour = 3;
+    public const float MapTextured = 4;
 }
 
 /// <summary>One corner of a filled triangle (44 bytes, the layout the GL vertex arrays describe). Triangles are not indexed: they carry per-face data.</summary>
@@ -125,7 +128,8 @@ public sealed class ModelSceneBuilder
     /// <param name="sharedAtlas">An atlas that already holds the sprites of <paramref name="textures"/> (and of other meshes, e.g. a whole city); default: one built from the textures.</param>
     public ModelScene Build(
         IReadOnlyList<ModelVertex> meshVertices, IReadOnlyList<ModelPrimitive> primitives, ModelViewSettings settings,
-        ModelTextures? textures = null, ModelOverlay? overlay = null, SpriteAtlas? sharedAtlas = null)
+        ModelTextures? textures = null, ModelOverlay? overlay = null, SpriteAtlas? sharedAtlas = null,
+        MapPiece? litMap = null)
     {
         var scene = _scene;
         var vertices = overlay?.Vertices is { } posed && posed.Count == meshVertices.Count ? posed : meshVertices;
@@ -160,13 +164,13 @@ public sealed class ModelSceneBuilder
             : null;
         scene.Atlas = atlas;
 
-        DrawPart(vertices, primitives, textures, colours, settings.ClipAbove);
+        DrawPart(vertices, primitives, textures, colours, settings.ClipAbove, litMap);
         if (overlay?.Parts is { } extraParts)
             foreach (var part in extraParts)
-                DrawPart(part.Vertices, part.Primitives, part.Textures, null, null);
+                DrawPart(part.Vertices, part.Primitives, part.Textures, null, null, null);
 
         void DrawPart(IReadOnlyList<ModelVertex> vertices, IReadOnlyList<ModelPrimitive> primitives,
-            ModelTextures? textures, IReadOnlyList<uint>? colours, float? clipAbove)
+            ModelTextures? textures, IReadOnlyList<uint>? colours, float? clipAbove, MapPiece? map)
         {
             foreach (var v in vertices)
                 depthRadius = MathF.Max(depthRadius, Vector3.Distance(new Vector3(v.X, v.Y, v.Z), centre));
@@ -183,6 +187,9 @@ public sealed class ModelSceneBuilder
             Span<int> index = stackalloc int[4];
             Span<Vector3> point = stackalloc Vector3[4];
             Span<float> uvCorner = stackalloc float[8];
+            var lights = map?.ReadInitialLightColours() ?? [];
+            var colourQuads = (map?.ColourQuadIndices ?? default).Span;
+            Span<uint> mapColours = stackalloc uint[4];
             foreach (var p in primitives)
             {
                 if (!TryGather(p, vertices.Count, settings.ShowUndrawn, index, out var count) || IsClipped(index, count, high))
@@ -214,14 +221,26 @@ public sealed class ModelSceneBuilder
 
                 if (settings.Solid)
                 {
+                    var useMapLight = lights.Length > 0 && p.Shape != PrimitiveShape.None;
+                    if (useMapLight)
+                    {
+                        var colourIndex = p.ColourIndex;
+                        var indexedQuad = p.EffectiveHandler is 0x18 or 0x22;
+                        for (var i = 0; i < count; i++)
+                        {
+                            var indexInQuad = colourIndex * 4 + i;
+                            var light = indexedQuad && indexInQuad < colourQuads.Length ? colourQuads[indexInQuad] : colourIndex;
+                            mapColours[i] = light < lights.Length ? lights[light] : 0x00808080u;
+                        }
+                    }
                     for (var t = 1; t + 1 < count; t++)
                     {
                         // A triangle without area in model space has none on screen either.
                         if (Vector3.Cross(point[t] - point[0], point[t + 1] - point[0]) == Vector3.Zero)
                             continue;
-                        AddFill(scene, point[0], uvCorner[0], uvCorner[1], index[0], colours, rect, textured);
-                        AddFill(scene, point[t], uvCorner[t * 2], uvCorner[t * 2 + 1], index[t], colours, rect, textured);
-                        AddFill(scene, point[t + 1], uvCorner[(t + 1) * 2], uvCorner[(t + 1) * 2 + 1], index[t + 1], colours, rect, textured);
+                        AddFill(scene, point[0], uvCorner[0], uvCorner[1], index[0], colours, rect, textured, useMapLight ? mapColours[0] : null);
+                        AddFill(scene, point[t], uvCorner[t * 2], uvCorner[t * 2 + 1], index[t], colours, rect, textured, useMapLight ? mapColours[t] : null);
+                        AddFill(scene, point[t + 1], uvCorner[(t + 1) * 2], uvCorner[(t + 1) * 2 + 1], index[t + 1], colours, rect, textured, useMapLight ? mapColours[t + 1] : null);
                     }
                 }
 
@@ -299,7 +318,7 @@ public sealed class ModelSceneBuilder
         return true;
     }
 
-    private static void AddFill(ModelScene scene, Vector3 position, float u, float v, int vertexIndex, IReadOnlyList<uint>? colours, AtlasRect rect, bool textured)
+    private static void AddFill(ModelScene scene, Vector3 position, float u, float v, int vertexIndex, IReadOnlyList<uint>? colours, AtlasRect rect, bool textured, uint? mapColour)
     {
         if (scene.FillN == scene.FillData.Length)
             Array.Resize(ref scene.FillData, Math.Max(256, scene.FillData.Length * 2));
@@ -308,8 +327,9 @@ public sealed class ModelSceneBuilder
             X = position.X, Y = position.Y, Z = position.Z,
             U = u, V = v,
             RectX = rect.X, RectY = rect.Y, RectWidth = textured ? rect.Width : 0, RectHeight = textured ? rect.Height : 0,
-            Colour = colours is null ? 0xFFFFFFFF : ToBytes(colours[vertexIndex]),
-            Mode = colours is not null ? FillMode.VertexColour : textured ? FillMode.Textured : FillMode.Flat,
+            Colour = mapColour ?? (colours is null ? 0xFFFFFFFF : ToBytes(colours[vertexIndex])),
+            Mode = mapColour.HasValue ? (textured ? FillMode.MapTextured : FillMode.MapColour)
+                : colours is not null ? FillMode.VertexColour : textured ? FillMode.Textured : FillMode.Flat,
         };
     }
 

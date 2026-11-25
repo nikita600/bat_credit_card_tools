@@ -38,15 +38,19 @@ public readonly record struct CitySpawn(CitySpawnDisplay Kind, ModelMarker Marke
 public sealed class CityModel
 {
     private readonly ChunkArchives _chunks;
+    private readonly WorldGrid _grid;
+    private readonly TintTable? _tints;
     private readonly IReadOnlyList<int>? _uvFlags, _handlerFlags;
     private readonly Dictionary<string, TilePageSprites> _pages;
     private readonly IReadOnlyDictionary<int, CitySpawn[]> _spawns;
 
     private CityModel(ChunkArchives chunks, Dictionary<string, TilePageSprites> pages, SpriteAtlas atlas,
         IReadOnlyList<PlacedPiece> placements, IReadOnlyDictionary<int, CityPiece> pieces, IReadOnlyDictionary<int, CitySpawn[]> spawns,
-        ExeInfo? exe, LevelRecord? level, SpriteTexture?[] sky, string description)
+        ExeInfo? exe, LevelRecord? level, SpriteTexture?[] sky, WorldGrid grid, TintTable? tints, string description)
     {
         _chunks = chunks;
+        _grid = grid;
+        _tints = tints;
         _pages = pages;
         _spawns = spawns;
         Atlas = atlas;
@@ -165,7 +169,23 @@ public sealed class CityModel
                           $"{pages.Count} tile pages, atlas {atlas.Width} x {atlas.Height}" +
                           (missing > 0 ? $", {missing} cells name a piece that is not in the chunk archive" : "") +
                           (pages.Count == 0 ? $" · no tile pages: flat shading" : tilePages.Note);
-        return new CityModel(chunks, pages, atlas, placements, pieces, spawns, exe, level, sky, description);
+        return new CityModel(chunks, pages, atlas, placements, pieces, spawns, exe, level, sky, grid, LoadTints(files, mcdPath), description);
+    }
+
+    private static TintTable? LoadTints(IGameFiles files, string archive)
+    {
+        var entry = McdArchive.ReadDirectory(files.ReadRange(archive, 0, McdArchive.SectorSize).Span)
+            .FirstOrDefault(entry => TintTable.IsTintName(entry.Name));
+        return entry is not null && entry.Length >= TintTable.TableSize &&
+            entry.Offset + entry.Length <= files.GetLength(archive)
+            ? TintTable.Read(files.ReadRange(archive, entry.Offset, TintTable.TableSize).Span)
+            : null;
+    }
+
+    public Vector3 TintOf(PlacedPiece piece)
+    {
+        var colour = WorldGrid.ColourIndex(_grid.Words[piece.Row * WorldGrid.Side + piece.Column]);
+        return _tints?.Colours[colour] is { } tint ? new Vector3(tint.R, tint.G, tint.B) : new Vector3(128);
     }
 
     private static SpriteTexture?[] LoadSky(IGameFiles files, string archive, LevelRecord? level)
@@ -282,7 +302,7 @@ public sealed class CityModel
         IReadOnlyList<SpriteTexture?> Table(int k) => SpritesOf(_pages, keys[k]) ?? [];
         var textures = new ModelTextures(Table(0), _uvFlags, Enumerable.Range(1, 5).Select(Table).ToList());
         var overlay = BuildSpawnOverlay(Spawns(tileId), display);
-        var mesh = new ModelSceneBuilder().Build(piece.MeshVertices, piece.ResolvedPrimitives(_handlerFlags), settings, textures, overlay, Atlas);
+        var mesh = new ModelSceneBuilder().Build(piece.MeshVertices, piece.ResolvedPrimitives(_handlerFlags), settings, textures, overlay, Atlas, piece);
         mesh.Trim();
         return mesh;
     }

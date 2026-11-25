@@ -17,6 +17,8 @@ public class MapGeometryTests
     private const int ZAt = XyAt + VertexCount * 4;
     private const int PrimitivesAt = ZAt + VertexCount * 2 + 2; // 2 bytes of padding
     private const int AnimationsAt = PrimitivesAt + PrimitiveCount * 12;
+    private const int LightsAt = AnimationsAt + AnimationCount * 12;
+    private const int ColourQuadAt = LightsAt + 40;
 
     private static byte[] Form(string subType, params (string Id, byte[] Data)[] chunks)
     {
@@ -39,9 +41,9 @@ public class MapGeometryTests
         return file.ToArray();
     }
 
-    private static byte[] MapWithGeometry()
+    private static byte[] MapWithGeometry(bool withLights = false)
     {
-        var payload = new byte[AnimationsAt + AnimationCount * 12];
+        var payload = new byte[withLights ? ColourQuadAt + 4 : LightsAt];
         void U16(int at, int value) => BinaryPrimitives.WriteUInt16LittleEndian(payload.AsSpan(at), (ushort)value);
         void U32(int at, int value) => BinaryPrimitives.WriteUInt32LittleEndian(payload.AsSpan(at), (uint)value);
         U32(0x00, 0x84);
@@ -78,7 +80,32 @@ public class MapGeometryTests
         // Texture animation records: cur at +6.
         U16(AnimationsAt + 4, 0x2001); U16(AnimationsAt + 6, 0x2001);
         U16(AnimationsAt + 12 + 4, 0x4009); U16(AnimationsAt + 12 + 6, 0x4009);
+        if (withLights)
+        {
+            U32(0x3C, LightsAt - MapPiece.HeaderSize);
+            U32(0x44, ColourQuadAt - MapPiece.HeaderSize);
+            U16(0x56, 2);
+            U16(0x68, 1);
+            // Mode 6 selects A at power-on. Static mode 0 with no timer selects B.
+            new byte[] { 12, 34, 56, 0, 78, 90, 10 }.CopyTo(payload, LightsAt);
+            payload[LightsAt + 16] = 6;
+            payload[LightsAt + 17] = 0x43;
+            U16(LightsAt + 18, 0x80);
+            new byte[] { 21, 43, 65, 0, 87, 9, 11 }.CopyTo(payload, LightsAt + 20);
+            payload[LightsAt + 37] = 0x43;
+            U16(LightsAt + 38, 0x80);
+            new byte[] { 1, 0, 1, 0 }.CopyTo(payload, ColourQuadAt);
+        }
         return Form("0000", ("MAP0", payload));
+    }
+
+    [Fact]
+    public void ReadsTheInitialLightColourAndTintFlagForEachMode()
+    {
+        var piece = MapPiece.Read(MapWithGeometry(withLights: true));
+
+        Assert.Equal([0xFF38220Cu, 0x000B0957u], piece.ReadInitialLightColours());
+        Assert.Equal(new byte[] { 1, 0, 1, 0 }, piece.ColourQuadIndices.ToArray());
     }
 
     [Fact]
